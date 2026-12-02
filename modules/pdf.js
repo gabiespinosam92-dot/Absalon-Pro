@@ -416,3 +416,10 @@ export const exportarGarantiaPDF = async (datos = {}) => {
         esRecibo: false
     });
 };
+
+export const exportarReciboPDF = async (datos = {}) => {
+    return exportarPresupuestoPDF({
+        ...datos,
+        esRecibo: true
+    });
+};
