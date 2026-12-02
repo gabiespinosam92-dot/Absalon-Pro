@@ -1,4 +1,4 @@
-0/* ==========================================================
+/* ==========================================================
    ABSALON PRO - MÓDULO PDF UNIFICADO (PRESUPUESTOS, GARANTÍAS Y RECIBOS)
 ========================================================== */
 
@@ -35,7 +35,7 @@ export const exportarPresupuestoPDF = async (datos) => {
     // PIE DE PÁGINA (CONFIGURABLE SEGÚN RECIBO)
     // ==========================================
     const dibujarPieDePagina = (esDocumentoRecibo = false) => {
-        const yPie = 260; 
+        const yPie = 260;
 
         doc.setDrawColor(0, 0, 0);
         doc.setLineWidth(0.25);
@@ -59,7 +59,7 @@ export const exportarPresupuestoPDF = async (datos) => {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(10);
         doc.text("GABRIEL ABSALON", 15, yPie + offsetFirma);
-        
+
         doc.setFont("helvetica", "normal");
         doc.setFontSize(9);
         doc.setTextColor(80, 80, 80);
@@ -69,7 +69,7 @@ export const exportarPresupuestoPDF = async (datos) => {
         doc.setFontSize(9.5);
         doc.setTextColor(0, 0, 0);
         doc.text("CEL: 3624884054", 195, yPie + offsetFirma, { align: "right" });
-        
+
         doc.setFont("helvetica", "normal");
         doc.setFontSize(9);
         doc.text("Carlos Gardel 1420 - Resistencia Chaco", 195, yPie + offsetFirma + 4, { align: "right" });
@@ -91,7 +91,7 @@ export const exportarPresupuestoPDF = async (datos) => {
 
         doc.setFont("helvetica", "bold");
         doc.setFontSize(22);
-        doc.setTextColor(0, 0, 0); 
+        doc.setTextColor(0, 0, 0);
         doc.text("RECIBO", 195, 25, { align: "right" });
 
         doc.setFont("monospace", "bold");
@@ -159,7 +159,7 @@ export const exportarPresupuestoPDF = async (datos) => {
         doc.text(`Aclaración:`, 21, yRecibo + 52);
         doc.setFont("helvetica", "normal");
         doc.setFontSize(10);
-        
+
         const lineasAclaracion = doc.splitTextToSize(datos.aclaracion || "Sin observaciones adicionales.", 130);
         doc.text(lineasAclaracion, 21, yRecibo + 60);
 
@@ -173,17 +173,17 @@ export const exportarPresupuestoPDF = async (datos) => {
     // ==========================================
     // FLUJO ESTÁNDAR (PRESUPUESTO / ORDEN / FACTURA)
     // ==========================================
-    const esFinalizado = prefijo === "T";
+    const esFinalizado = String(nroPresupuesto).toUpperCase().startsWith("T");
     const esFactura = datos.esFactura || false;
-    const aplicarIva = datos.incluirIva !== undefined ? datos.incluirIva : true;
+    const aplicarIva = datos.incluirIva !== undefined ? Boolean(datos.incluirIva) : true;
 
     const matNeto = Number(datos.totalMaterialesNeto || 0);
-    const matIva = aplicarIva ? Number(datos.ivaMateriales || (matNeto * 0.21)) : 0;
+    const matIva = aplicarIva
+        ? (datos.ivaMateriales !== undefined && datos.ivaMateriales !== null && Number(datos.ivaMateriales) > 0
+            ? Number(datos.ivaMateriales)
+            : matNeto * 0.21)
+        : 0;
     const matTotal = matNeto + matIva;
-
-    const columnaTotalNeto = Number(datos.columnaTotalNeto || 0);
-    const columnaTotalIva = aplicarIva ? Number(datos.columnaTotalIva || 0) : 0;
-    const granTotalFinal = columnaTotalNeto + columnaTotalIva;
 
     if (datos.logo) {
         try { doc.addImage(datos.logo, "PNG", 15, 15, 46, 29); } catch (e) {}
@@ -209,7 +209,7 @@ export const exportarPresupuestoPDF = async (datos) => {
     } else {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(24);
-        doc.setTextColor(0, 0, 0); 
+        doc.setTextColor(0, 0, 0);
         doc.text("PRESUPUESTO", 195, 25, { align: "right" });
     }
 
@@ -259,25 +259,37 @@ export const exportarPresupuestoPDF = async (datos) => {
     doc.text("IVA (21%)", 158, y + 5, { align: "right" });
     doc.text("TOTAL", 192, y + 5, { align: "right" });
 
+    let sumaNetoFilas = 0;
+    let sumaIvaFilas = 0;
+    let sumaTotalFilas = 0;
+
     const agregarFilaTabla = (cant, descripcion, neto, iva, total) => {
         y += 7.5;
         doc.setFillColor(255, 255, 255);
         doc.rect(15, y, 180, 7.5, "S");
-        
+
         doc.setFont("helvetica", "normal");
         doc.text(String(cant), 21, y + 5, { align: "center" });
-        
-        const descTexto = String(descripcion).length > 48 
-            ? String(descripcion).substring(0, 45) + "..." 
+
+        const descTexto = String(descripcion).length > 48
+            ? String(descripcion).substring(0, 45) + "..."
             : String(descripcion);
-            
+
+        const netoNum = Number(neto || 0);
+        const ivaNum = aplicarIva ? Number(iva || 0) : 0;
+        const totalNum = netoNum + ivaNum;
+
+        sumaNetoFilas += netoNum;
+        sumaIvaFilas += ivaNum;
+        sumaTotalFilas += totalNum;
+
         doc.text(descTexto, 32, y + 5);
-        doc.text(neto ? `$ ${formato(neto)}` : "", 125, y + 5, { align: "right" });
-        
-        const textoIva = aplicarIva ? (iva ? `$ ${formato(iva)}` : "$ 0,00") : "$ 0,00";
+        doc.text(neto ? `$ ${formato(netoNum)}` : "", 125, y + 5, { align: "right" });
+
+        const textoIva = aplicarIva ? `$ ${formato(ivaNum)}` : "$ 0,00";
         doc.text(textoIva, 158, y + 5, { align: "right" });
-        
-        doc.text(total ? `$ ${formato(total)}` : "", 192, y + 5, { align: "right" });
+
+        doc.text(total ? `$ ${formato(totalNum)}` : "", 192, y + 5, { align: "right" });
     };
 
     if (matNeto > 0) {
@@ -298,6 +310,20 @@ export const exportarPresupuestoPDF = async (datos) => {
     } else if (matNeto === 0) {
         agregarFilaTabla("1", "Servicios Técnicos / Mano de Obra", 0, 0, 0);
     }
+
+    const columnaTotalNeto = datos.columnaTotalNeto !== undefined && datos.columnaTotalNeto !== null && Number(datos.columnaTotalNeto) > 0
+        ? Number(datos.columnaTotalNeto)
+        : sumaNetoFilas;
+
+    const columnaTotalIva = aplicarIva
+        ? (datos.columnaTotalIva !== undefined && datos.columnaTotalIva !== null && Number(datos.columnaTotalIva) > 0
+            ? Number(datos.columnaTotalIva)
+            : sumaIvaFilas)
+        : 0;
+
+    const granTotalFinal = datos.granTotalFinal !== undefined && datos.granTotalFinal !== null && Number(datos.granTotalFinal) > 0
+        ? Number(datos.granTotalFinal)
+        : (columnaTotalNeto + columnaTotalIva);
 
     y += 7.5;
     doc.setFillColor(248, 248, 248);
@@ -344,7 +370,7 @@ export const exportarPresupuestoPDF = async (datos) => {
 
         doc.setFont("helvetica", "bold");
         doc.setFontSize(18);
-        doc.setTextColor(0, 0, 0); 
+        doc.setTextColor(0, 0, 0);
         doc.text("GARANTÍAS Y COBERTURA", 195, 25, { align: "right" });
 
         doc.setFont("helvetica", "normal");
@@ -370,7 +396,7 @@ export const exportarPresupuestoPDF = async (datos) => {
         doc.setFont("helvetica", "normal");
         doc.setFontSize(9);
 
-        const textoAplica = datos.garantiaAplica || 
+        const textoAplica = datos.garantiaAplica ||
             "La presente garantía cubre fallas de ejecución, defectos de ensamblado o vicios ocultos derivados exclusivamente de la mano de obra aplicada en los trabajos detallados en el comprobante principal. Esta cobertura posee una validez de 12 meses a partir de la fecha de entrega y conformidad de la obra.";
 
         const lineasAplica = doc.splitTextToSize(textoAplica, 172);
@@ -388,7 +414,7 @@ export const exportarPresupuestoPDF = async (datos) => {
         doc.setFont("helvetica", "normal");
         doc.setFontSize(9);
 
-        const textoExclusiones = datos.garantiaExclusiones || 
+        const textoExclusiones = datos.garantiaExclusiones ||
             "Quedan expresamente excluidas de la garantía las siguientes situaciones:\n" +
             "• Intervención o modificación de las instalaciones por parte de terceros no autorizados.\n" +
             "• Daños provocados por mal uso, sobrecargas eléctricas, humedad ajena a la estructura o factores climáticos extremos.\n" +
@@ -403,3 +429,6 @@ export const exportarPresupuestoPDF = async (datos) => {
     const nombreFinalArchivo = `${esFactura ? 'Factura' : 'Presupuesto'}_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, '_')}.pdf`;
     doc.save(nombreFinalArchivo);
 };
+```[cite: 2]
+
+Con esto, si `incluirIva` no viene en `false`, cada fila calcula su 21% y la fila de **TOTALES** suma automáticamente el IVA de todas las filas cuando no se pasa explícitamente en `0`. Si necesitás ajustar cualquier otra cosa, avisame.
