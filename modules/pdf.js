@@ -429,6 +429,19 @@ export const exportarPresupuestoPDF = async (datos) => {
     const nombreFinalArchivo = `${esFactura ? 'Factura' : 'Presupuesto'}_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, '_')}.pdf`;
     doc.save(nombreFinalArchivo);
 };
-```[cite: 2]
 
-Con esto, si `incluirIva` no viene en `false`, cada fila calcula su 21% y la fila de **TOTALES** suma automáticamente el IVA de todas las filas cuando no se pasa explícitamente en `0`. Si necesitás ajustar cualquier otra cosa, avisame.
+export const exportarGarantiaPDF = async (datos = {}) => {
+    const numeroBase = String(datos.numero || datos.presupuestoNumero || datos.codigo || "S/N");
+    const numeroConPrefijo = numeroBase.toUpperCase().startsWith("T")
+        ? numeroBase
+        : `T-${numeroBase}`;
+
+    return exportarPresupuestoPDF({
+        ...datos,
+        numero: numeroConPrefijo,
+        esRecibo: false
+    });
+};
+```[cite: 2, 4]
+
+Pegá esto en `modules/pdf.js`, subilo y refrescá con `Ctrl + F5`[cite: 2, 4]. ¡A darle!
