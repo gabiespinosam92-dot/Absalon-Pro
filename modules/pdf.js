@@ -416,6 +416,3 @@ export const exportarGarantiaPDF = async (datos = {}) => {
         esRecibo: false
     });
 };
-```[cite: 2, 4]
-
-Reemplazalo, subilo y pegale un `Ctrl + F5` para probar el Historial.
