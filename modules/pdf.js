@@ -2,7 +2,7 @@
    ABSALON PRO - MÓDULO PDF UNIFICADO (PRESUPUESTOS, GARANTÍAS Y RECIBOS)
 ========================================================== */
 
-export const exportarPresupuestoPDF = async (datos) => {
+export const exportarPresupuestoPDF = async (datos = {}) => {
     if (typeof window.jspdf === "undefined") {
         try {
             await import("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
@@ -21,15 +21,20 @@ export const exportarPresupuestoPDF = async (datos) => {
             maximumFractionDigits: 2
         });
 
-    const nroPresupuesto = datos.numero || "S/N";
+    const nroPresupuesto = String(datos.numero || "S/N").trim();
     const fechaPresupuesto = datos.fecha || "";
-    const nombreCliente = datos.clienteNombre || "";
-    const dirCliente = datos.clienteDireccion || "";
-    const telCliente = datos.clienteTelefono || "";
+    const nombreCliente = String(datos.clienteNombre || "").trim();
+    const dirCliente = String(datos.clienteDireccion || "").trim();
+    const telCliente = String(datos.clienteTelefono || "").trim();
     const docTipo = datos.clienteTipoDoc || "CUIL/CUIT";
     const docNum = datos.clienteNumDoc || "";
 
-    const esRecibo = datos.esRecibo || false;
+    // Definimos 'prefijo' de forma segura a partir de datos.prefijo o del número (ej: "E-0034" -> "E")
+    const prefijo = String(
+        datos.prefijo || (nroPresupuesto.includes("-") ? nroPresupuesto.split("-")[0] : "")
+    ).toUpperCase();
+
+    const esRecibo = Boolean(datos.esRecibo);
 
     // ==========================================
     // PIE DE PÁGINA (CONFIGURABLE SEGÚN RECIBO)
@@ -116,9 +121,9 @@ export const exportarPresupuestoPDF = async (datos) => {
         doc.text("TELÉFONO:", 15, 79);
 
         doc.setFont("helvetica", "normal");
-        doc.text(String(nombreCliente), 35, 65);
-        doc.text(String(dirCliente), 39, 72);
-        doc.text(String(telCliente), 38, 79);
+        doc.text(nombreCliente, 35, 65);
+        doc.text(dirCliente, 39, 72);
+        doc.text(telCliente, 38, 79);
 
         if (docNum) {
             doc.setFont("helvetica", "bold");
@@ -142,21 +147,21 @@ export const exportarPresupuestoPDF = async (datos) => {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(11);
         doc.setTextColor(0, 0, 0);
-        doc.text(`Monto Recibido:`, 21, yRecibo + 25);
+        doc.text("Monto Recibido:", 21, yRecibo + 25);
         doc.setFont("helvetica", "normal");
         doc.setFontSize(14);
         doc.text(`$ ${formato(datos.montoRecibido)}`, 60, yRecibo + 25);
 
         doc.setFont("helvetica", "bold");
         doc.setFontSize(11);
-        doc.text(`Medio de Pago:`, 21, yRecibo + 38);
+        doc.text("Medio de Pago:", 21, yRecibo + 38);
         doc.setFont("helvetica", "normal");
         doc.setFontSize(11);
-        doc.text(`${datos.medioPago}`, 60, yRecibo + 38);
+        doc.text(`${datos.medioPago || ""}`, 60, yRecibo + 38);
 
         doc.setFont("helvetica", "bold");
         doc.setFontSize(11);
-        doc.text(`Aclaración:`, 21, yRecibo + 52);
+        doc.text("Aclaración:", 21, yRecibo + 52);
         doc.setFont("helvetica", "normal");
         doc.setFontSize(10);
 
@@ -165,7 +170,7 @@ export const exportarPresupuestoPDF = async (datos) => {
 
         dibujarPieDePagina(true);
 
-        const nombreArchivoRecibo = `Recibo_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, '_')}.pdf`;
+        const nombreArchivoRecibo = `Recibo_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, "_")}.pdf`;
         doc.save(nombreArchivoRecibo);
         return;
     }
@@ -173,17 +178,17 @@ export const exportarPresupuestoPDF = async (datos) => {
     // ==========================================
     // FLUJO ESTÁNDAR (PRESUPUESTO / ORDEN / FACTURA)
     // ==========================================
-    const esFinalizado = String(nroPresupuesto).toUpperCase().startsWith("T");
-    const esFactura = datos.esFactura || false;
+    const esFinalizado = prefijo === "T" || Boolean(datos.esGarantia) || Boolean(datos.garantiaAplica) || Boolean(datos.garantiaExclusiones);
+    const esFactura = Boolean(datos.esFactura);
     const aplicarIva = datos.incluirIva !== undefined ? Boolean(datos.incluirIva) : true;
 
     const matNeto = Number(datos.totalMaterialesNeto || 0);
-    const matIva = aplicarIva
-        ? (datos.ivaMateriales !== undefined && datos.ivaMateriales !== null && Number(datos.ivaMateriales) > 0
-            ? Number(datos.ivaMateriales)
-            : matNeto * 0.21)
-        : 0;
+    const matIva = aplicarIva ? Number(datos.ivaMateriales ?? (matNeto * 0.21)) : 0;
     const matTotal = matNeto + matIva;
+
+    const columnaTotalNeto = Number(datos.columnaTotalNeto || 0);
+    const columnaTotalIva = aplicarIva ? Number(datos.columnaTotalIva || 0) : 0;
+    const granTotalFinal = columnaTotalNeto + columnaTotalIva;
 
     if (datos.logo) {
         try { doc.addImage(datos.logo, "PNG", 15, 15, 46, 29); } catch (e) {}
@@ -216,7 +221,7 @@ export const exportarPresupuestoPDF = async (datos) => {
     doc.setFont("monospace", "bold");
     doc.setFontSize(14);
     doc.setTextColor(50, 50, 50);
-    doc.text(String(nroPresupuesto), 195, 32, { align: "right" });
+    doc.text(nroPresupuesto, 195, 32, { align: "right" });
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10);
@@ -234,9 +239,9 @@ export const exportarPresupuestoPDF = async (datos) => {
     doc.text("TELÉFONO:", 15, 75);
 
     doc.setFont("helvetica", "normal");
-    doc.text(String(nombreCliente), 35, 63);
-    doc.text(String(dirCliente), 39, 69);
-    doc.text(String(telCliente), 38, 75);
+    doc.text(nombreCliente, 35, 63);
+    doc.text(dirCliente, 39, 69);
+    doc.text(telCliente, 38, 75);
 
     if (docNum) {
         doc.setFont("helvetica", "bold");
@@ -259,10 +264,6 @@ export const exportarPresupuestoPDF = async (datos) => {
     doc.text("IVA (21%)", 158, y + 5, { align: "right" });
     doc.text("TOTAL", 192, y + 5, { align: "right" });
 
-    let sumaNetoFilas = 0;
-    let sumaIvaFilas = 0;
-    let sumaTotalFilas = 0;
-
     const agregarFilaTabla = (cant, descripcion, neto, iva, total) => {
         y += 7.5;
         doc.setFillColor(255, 255, 255);
@@ -275,21 +276,13 @@ export const exportarPresupuestoPDF = async (datos) => {
             ? String(descripcion).substring(0, 45) + "..."
             : String(descripcion);
 
-        const netoNum = Number(neto || 0);
-        const ivaNum = aplicarIva ? Number(iva || 0) : 0;
-        const totalNum = netoNum + ivaNum;
-
-        sumaNetoFilas += netoNum;
-        sumaIvaFilas += ivaNum;
-        sumaTotalFilas += totalNum;
-
         doc.text(descTexto, 32, y + 5);
-        doc.text(neto ? `$ ${formato(netoNum)}` : "", 125, y + 5, { align: "right" });
+        doc.text(neto ? `$ ${formato(neto)}` : "", 125, y + 5, { align: "right" });
 
-        const textoIva = aplicarIva ? `$ ${formato(ivaNum)}` : "$ 0,00";
+        const textoIva = aplicarIva ? (iva ? `$ ${formato(iva)}` : "$ 0,00") : "$ 0,00";
         doc.text(textoIva, 158, y + 5, { align: "right" });
 
-        doc.text(total ? `$ ${formato(totalNum)}` : "", 192, y + 5, { align: "right" });
+        doc.text(total ? `$ ${formato(total)}` : "", 192, y + 5, { align: "right" });
     };
 
     if (matNeto > 0) {
@@ -298,32 +291,18 @@ export const exportarPresupuestoPDF = async (datos) => {
 
     const moItems = datos.manoObraItems || [];
     if (moItems.length > 0) {
-        moItems.forEach(item => {
+        moItems.forEach((item) => {
             const itemNeto = Number(item.total || 0);
             const itemIva = aplicarIva ? (itemNeto * 0.21) : 0;
             const itemTotal = itemNeto + itemIva;
             const cantMostrar = `${item.cantidad || 1}`;
-            const descMostrar = `${item.concepto || item.descripcion}`;
+            const descMostrar = `${item.concepto || item.descripcion || ""}`;
 
             agregarFilaTabla(cantMostrar, descMostrar, itemNeto, itemIva, itemTotal);
         });
     } else if (matNeto === 0) {
         agregarFilaTabla("1", "Servicios Técnicos / Mano de Obra", 0, 0, 0);
     }
-
-    const columnaTotalNeto = datos.columnaTotalNeto !== undefined && datos.columnaTotalNeto !== null && Number(datos.columnaTotalNeto) > 0
-        ? Number(datos.columnaTotalNeto)
-        : sumaNetoFilas;
-
-    const columnaTotalIva = aplicarIva
-        ? (datos.columnaTotalIva !== undefined && datos.columnaTotalIva !== null && Number(datos.columnaTotalIva) > 0
-            ? Number(datos.columnaTotalIva)
-            : sumaIvaFilas)
-        : 0;
-
-    const granTotalFinal = datos.granTotalFinal !== undefined && datos.granTotalFinal !== null && Number(datos.granTotalFinal) > 0
-        ? Number(datos.granTotalFinal)
-        : (columnaTotalNeto + columnaTotalIva);
 
     y += 7.5;
     doc.setFillColor(248, 248, 248);
@@ -335,7 +314,7 @@ export const exportarPresupuestoPDF = async (datos) => {
     doc.text(`$ ${formato(granTotalFinal)}`, 192, y + 5, { align: "right" });
 
     const limitesColumnas = [30, 128, 161];
-    limitesColumnas.forEach(colX => {
+    limitesColumnas.forEach((colX) => {
         doc.line(colX, 83, colX, y + 7.5);
     });
 
@@ -426,22 +405,7 @@ export const exportarPresupuestoPDF = async (datos) => {
         dibujarPieDePagina(false);
     }
 
-    const nombreFinalArchivo = `${esFactura ? 'Factura' : 'Presupuesto'}_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, '_')}.pdf`;
+    const nombreBase = esFactura ? "Factura" : (datos.esGarantia ? "Garantia" : "Presupuesto");
+    const nombreFinalArchivo = `${nombreBase}_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, "_")}.pdf`;
     doc.save(nombreFinalArchivo);
 };
-
-export const exportarGarantiaPDF = async (datos = {}) => {
-    const numeroBase = String(datos.numero || datos.presupuestoNumero || datos.codigo || "S/N");
-    const numeroConPrefijo = numeroBase.toUpperCase().startsWith("T")
-        ? numeroBase
-        : `T-${numeroBase}`;
-
-    return exportarPresupuestoPDF({
-        ...datos,
-        numero: numeroConPrefijo,
-        esRecibo: false
-    });
-};
-```[cite: 2, 4]
-
-Pegá esto en `modules/pdf.js`, subilo y refrescá con `Ctrl + F5`[cite: 2, 4]. ¡A darle!
