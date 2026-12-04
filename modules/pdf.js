@@ -2,24 +2,68 @@
    ABSALON PRO - MÓDULO PDF UNIFICADO (PRESUPUESTOS, GARANTÍAS Y RECIBOS)
 ========================================================== */
 
-export const exportarPresupuestoPDF = async (datos = {}) => {
+const cargarJsPDF = async () => {
     if (typeof window.jspdf === "undefined") {
         try {
             await import("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
         } catch (e) {
             console.error("No se pudo cargar la librería jsPDF", e);
-            return;
+            return null;
         }
     }
-
     const { jsPDF } = window.jspdf;
-    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    return new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+};
 
-    const formato = (n) =>
-        Number(n || 0).toLocaleString("es-AR", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-        });
+const formato = (n) =>
+    Number(n || 0).toLocaleString("es-AR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+
+const crearDibujadorPie = (doc) => (esDocumentoRecibo = false) => {
+    const yPie = 260;
+
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.25);
+    doc.line(15, yPie, 195, yPie);
+
+    if (!esDocumentoRecibo) {
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9);
+        doc.text("CONDICIONES COMERCIALES:", 15, yPie + 5);
+
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.text("RECUERDE QUE LOS PRESUPUESTOS TIENEN UN PLAZO DE 15 DIAS Y PARA CONFIRMAR SE ABONA UNA SEÑA DEL 50%.", 15, yPie + 9);
+
+        doc.setLineWidth(0.5);
+        doc.line(15, yPie + 14, 195, yPie + 14);
+    }
+
+    const offsetFirma = esDocumentoRecibo ? 5 : 18;
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.text("GABRIEL ABSALON", 15, yPie + offsetFirma);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(80, 80, 80);
+    doc.text("Servicios Técnicos Integrales", 15, yPie + offsetFirma + 4);
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text("CEL: 3624884054", 195, yPie + offsetFirma, { align: "right" });
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.text("Carlos Gardel 1420 - Resistencia Chaco", 195, yPie + offsetFirma + 4, { align: "right" });
+};
+
+const renderizarReciboEnDoc = (doc, datos = {}) => {
+    const dibujarPieDePagina = crearDibujadorPie(doc);
 
     const nroPresupuesto = String(datos.numero || "S/N").trim();
     const fechaPresupuesto = datos.fecha || "";
@@ -29,155 +73,209 @@ export const exportarPresupuestoPDF = async (datos = {}) => {
     const docTipo = datos.clienteTipoDoc || "CUIL/CUIT";
     const docNum = datos.clienteNumDoc || "";
 
-    // Definimos 'prefijo' de forma segura a partir de datos.prefijo o del número (ej: "E-0034" -> "E")
-    const prefijo = String(
-        datos.prefijo || (nroPresupuesto.includes("-") ? nroPresupuesto.split("-")[0] : "")
-    ).toUpperCase();
+    if (datos.logo) {
+        try { doc.addImage(datos.logo, "PNG", 15, 15, 46, 29); } catch (e) {}
+    }
 
-    const esRecibo = Boolean(datos.esRecibo);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(100, 100, 100);
+    doc.text("Servicio Técnico Integral", 15, 47);
+    doc.text("Resistencia - Chaco", 15, 51);
 
-    // ==========================================
-    // PIE DE PÁGINA (CONFIGURABLE SEGÚN RECIBO)
-    // ==========================================
-    const dibujarPieDePagina = (esDocumentoRecibo = false) => {
-        const yPie = 260;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(22);
+    doc.setTextColor(0, 0, 0);
+    doc.text("RECIBO", 195, 25, { align: "right" });
 
-        doc.setDrawColor(0, 0, 0);
-        doc.setLineWidth(0.25);
-        doc.line(15, yPie, 195, yPie);
+    doc.setFont("monospace", "bold");
+    doc.setFontSize(13);
+    doc.setTextColor(50, 50, 50);
+    doc.text(`REF: ${nroPresupuesto}`, 195, 32, { align: "right" });
 
-        if (!esDocumentoRecibo) {
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(9);
-            doc.text("CONDICIONES COMERCIALES:", 15, yPie + 5);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`FECHA EMISIÓN: ${fechaPresupuesto}`, 195, 40, { align: "right" });
 
-            doc.setFont("helvetica", "normal");
-            doc.setFontSize(8.5);
-            doc.text("RECUERDE QUE LOS PRESUPUESTOS TIENEN UN PLAZO DE 15 DIAS Y PARA CONFIRMAR SE ABONA UNA SEÑA DEL 50%.", 15, yPie + 9);
+    doc.setDrawColor(210, 210, 210);
+    doc.setLineWidth(0.3);
+    doc.line(15, 55, 195, 55);
 
-            doc.setLineWidth(0.5);
-            doc.line(15, yPie + 14, 195, yPie + 14);
-        }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.text("CLIENTE:", 15, 65);
+    doc.text("DIRECCIÓN:", 15, 72);
+    doc.text("TELÉFONO:", 15, 79);
 
-        const offsetFirma = esDocumentoRecibo ? 5 : 18;
+    doc.setFont("helvetica", "normal");
+    doc.text(nombreCliente, 35, 65);
+    doc.text(dirCliente, 39, 72);
+    doc.text(telCliente, 38, 79);
 
+    if (docNum) {
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(10);
-        doc.text("GABRIEL ABSALON", 15, yPie + offsetFirma);
-
+        doc.text(`${docTipo}:`, 130, 65);
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(9);
-        doc.setTextColor(80, 80, 80);
-        doc.text("Servicios Técnicos Integrales", 15, yPie + offsetFirma + 4);
+        doc.text(String(docNum), 152, 65);
+    }
 
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(9.5);
-        doc.setTextColor(0, 0, 0);
-        doc.text("CEL: 3624884054", 195, yPie + offsetFirma, { align: "right" });
+    const yRecibo = 95;
+    doc.setFillColor(245, 247, 245);
+    doc.rect(15, yRecibo, 180, 85, "FD");
+    doc.setDrawColor(200, 200, 200);
+    doc.rect(15, yRecibo, 180, 85, "S");
 
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9);
-        doc.text("Carlos Gardel 1420 - Resistencia Chaco", 195, yPie + offsetFirma + 4, { align: "right" });
-    };
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.setTextColor(16, 78, 46);
+    doc.text("COMPROBANTE DE PAGO", 21, yRecibo + 10);
 
-    // ==========================================
-    // DISEÑO ESPECÍFICO PARA RECIBO DE DINERO
-    // ==========================================
-    if (esRecibo) {
-        if (datos.logo) {
-            try { doc.addImage(datos.logo, "PNG", 15, 15, 46, 29); } catch (e) {}
-        }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(0, 0, 0);
+    doc.text("Monto Recibido:", 21, yRecibo + 25);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(14);
+    doc.text(`$ ${formato(datos.montoRecibido)}`, 60, yRecibo + 25);
 
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9);
-        doc.setTextColor(100, 100, 100);
-        doc.text("Servicio Técnico Integral", 15, 47);
-        doc.text("Resistencia - Chaco", 15, 51);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.text("Medio de Pago:", 21, yRecibo + 38);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(11);
+    doc.text(`${datos.medioPago || ""}`, 60, yRecibo + 38);
 
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(22);
-        doc.setTextColor(0, 0, 0);
-        doc.text("RECIBO", 195, 25, { align: "right" });
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.text("Aclaración:", 21, yRecibo + 52);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
 
-        doc.setFont("monospace", "bold");
-        doc.setFontSize(13);
-        doc.setTextColor(50, 50, 50);
-        doc.text(`REF: ${nroPresupuesto}`, 195, 32, { align: "right" });
+    const lineasAclaracion = doc.splitTextToSize(datos.aclaracion || "Sin observaciones adicionales.", 130);
+    doc.text(lineasAclaracion, 21, yRecibo + 60);
 
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(10);
-        doc.setTextColor(0, 0, 0);
-        doc.text(`FECHA EMISIÓN: ${fechaPresupuesto}`, 195, 40, { align: "right" });
+    dibujarPieDePagina(true);
+};
 
-        doc.setDrawColor(210, 210, 210);
-        doc.setLineWidth(0.3);
-        doc.line(15, 55, 195, 55);
+const renderizarGarantiaEnDoc = (doc, datos = {}) => {
+    const dibujarPieDePagina = crearDibujadorPie(doc);
 
-        // Datos del cliente
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(9.5);
-        doc.text("CLIENTE:", 15, 65);
-        doc.text("DIRECCIÓN:", 15, 72);
-        doc.text("TELÉFONO:", 15, 79);
+    const nroPresupuesto = String(datos.numero || "S/N").trim();
+    const fechaPresupuesto = datos.fecha || "";
+    const nombreCliente = String(datos.clienteNombre || "").trim();
 
-        doc.setFont("helvetica", "normal");
-        doc.text(nombreCliente, 35, 65);
-        doc.text(dirCliente, 39, 72);
-        doc.text(telCliente, 38, 79);
+    if (datos.logo) {
+        try { doc.addImage(datos.logo, "PNG", 15, 15, 46, 29); } catch (e) {}
+    }
 
-        if (docNum) {
-            doc.setFont("helvetica", "bold");
-            doc.text(`${docTipo}:`, 130, 65);
-            doc.setFont("helvetica", "normal");
-            doc.text(String(docNum), 152, 65);
-        }
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(100, 100, 100);
+    doc.text("RESPONSABLE OPERATIVO:", 15, 47);
+    doc.text("Técnico: Gabriel Absalon | M.M.O.", 15, 51);
 
-        // Bloque central del Recibo
-        let yRecibo = 95;
-        doc.setFillColor(245, 247, 245);
-        doc.rect(15, yRecibo, 180, 85, "FD");
-        doc.setDrawColor(200, 200, 200);
-        doc.rect(15, yRecibo, 180, 85, "S");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(18);
+    doc.setTextColor(0, 0, 0);
+    doc.text("GARANTÍAS Y COBERTURA", 195, 25, { align: "right" });
 
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(12);
-        doc.setTextColor(16, 78, 46);
-        doc.text("COMPROBANTE DE PAGO", 21, yRecibo + 10);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.text(`ASOCIADO A: ${nroPresupuesto}`, 195, 32, { align: "right" });
+    doc.text(`FECHA EMISIÓN: ${fechaPresupuesto}`, 195, 38, { align: "right" });
+    doc.text(`CLIENTE: ${nombreCliente}`, 195, 44, { align: "right" });
 
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(11);
-        doc.setTextColor(0, 0, 0);
-        doc.text("Monto Recibido:", 21, yRecibo + 25);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(14);
-        doc.text(`$ ${formato(datos.montoRecibido)}`, 60, yRecibo + 25);
+    doc.setDrawColor(210, 210, 210);
+    doc.setLineWidth(0.3);
+    doc.line(15, 55, 195, 55);
 
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(11);
-        doc.text("Medio de Pago:", 21, yRecibo + 38);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(11);
-        doc.text(`${datos.medioPago || ""}`, 60, yRecibo + 38);
+    let yGarantia = 65;
 
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(11);
-        doc.text("Aclaración:", 21, yRecibo + 52);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(10);
+    doc.setFillColor(239, 239, 239);
+    doc.rect(15, yGarantia, 180, 7.5, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(0, 0, 0);
+    doc.text("1. ALCANCE Y CONDICIONES DE APLICACIÓN DE LA GARANTÍA", 19, yGarantia + 5);
 
-        const lineasAclaracion = doc.splitTextToSize(datos.aclaracion || "Sin observaciones adicionales.", 130);
-        doc.text(lineasAclaracion, 21, yRecibo + 60);
+    yGarantia += 12;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
 
-        dibujarPieDePagina(true);
+    const textoAplica = datos.garantiaAplica ||
+        "La presente garantía cubre fallas de ejecución, defectos de ensamblado o vicios ocultos derivados exclusivamente de la mano de obra aplicada en los trabajos detallados en el comprobante principal. Esta cobertura posee una validez de 12 meses a partir de la fecha de entrega y conformidad de la obra.";
 
-        const nombreArchivoRecibo = `Recibo_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, "_")}.pdf`;
-        doc.save(nombreArchivoRecibo);
+    const lineasAplica = doc.splitTextToSize(textoAplica, 172);
+    doc.text(lineasAplica, 19, yGarantia);
+
+    yGarantia += (lineasAplica.length * 5) + 12;
+
+    doc.setFillColor(239, 239, 239);
+    doc.rect(15, yGarantia, 180, 7.5, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.text("2. EXCLUSIONES Y PÉRDIDA DE COBERTURA", 19, yGarantia + 5);
+
+    yGarantia += 12;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+
+    const textoExclusiones = datos.garantiaExclusiones ||
+        "Quedan expresamente excluidas de la garantía las siguientes situaciones:\n" +
+        "• Intervención o modificación de las instalaciones por parte de terceros no autorizados.\n" +
+        "• Daños provocados por mal uso, sobrecargas eléctricas, humedad ajena a la estructura o factores climáticos extremos.\n" +
+        "• Desgaste natural de insumos y materiales provistos directamente por el cliente.";
+
+    const lineasExclusiones = doc.splitTextToSize(textoExclusiones, 172);
+    doc.text(lineasExclusiones, 19, yGarantia);
+
+    dibujarPieDePagina(false);
+};
+
+export const exportarReciboPDF = async (datos = {}) => {
+    const doc = await cargarJsPDF();
+    if (!doc) return;
+
+    const nroPresupuesto = String(datos.numero || "S/N").trim();
+    const nombreCliente = String(datos.clienteNombre || "").trim();
+
+    renderizarReciboEnDoc(doc, datos);
+    const nombreArchivoRecibo = `Recibo_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, "_")}.pdf`;
+    doc.save(nombreArchivoRecibo);
+};
+
+export const exportarGarantiaPDF = async (datos = {}) => {
+    const doc = await cargarJsPDF();
+    if (!doc) return;
+
+    const nroPresupuesto = String(datos.numero || "S/N").trim();
+    const nombreCliente = String(datos.clienteNombre || "").trim();
+
+    renderizarGarantiaEnDoc(doc, datos);
+    const nombreArchivoGarantia = `Garantia_${nroPresupuesto}_${nombreCliente.replace(/\s+/g, "_")}.pdf`;
+    doc.save(nombreArchivoGarantia);
+};
+
+export const exportarPresupuestoPDF = async (datos = {}) => {
+    if (Boolean(datos.esRecibo)) {
+        await exportarReciboPDF(datos);
         return;
     }
 
-    // ==========================================
-    // FLUJO ESTÁNDAR (PRESUPUESTO / ORDEN / FACTURA)
-    // ==========================================
+    const doc = await cargarJsPDF();
+    if (!doc) return;
+
+    const dibujarPieDePagina = crearDibujadorPie(doc);
+
+    const nroPresupuesto = String(datos.numero || "S/N").trim();
+    const fechaPresupuesto = datos.fecha || "";
+    const nombreCliente = String(datos.clienteNombre || "").trim();
+    const dirCliente = String(datos.clienteDireccion || "").trim();
+    const telCliente = String(datos.clienteTelefono || "").trim();
+    const docTipo = datos.clienteTipoDoc || "CUIL/CUIT";
+    const docNum = datos.clienteNumDoc || "";
+
     const esGarantia = Boolean(datos.esGarantia) || Boolean(datos.garantiaAplica) || Boolean(datos.garantiaExclusiones);
     const esFactura = Boolean(datos.esFactura);
     const aplicarIva = datos.incluirIva !== undefined ? Boolean(datos.incluirIva) : true;
@@ -336,73 +434,7 @@ export const exportarPresupuestoPDF = async (datos = {}) => {
 
     if (esGarantia || esFactura) {
         doc.addPage();
-
-        if (datos.logo) {
-            try { doc.addImage(datos.logo, "PNG", 15, 15, 46, 29); } catch (e) {}
-        }
-
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9);
-        doc.setTextColor(100, 100, 100);
-        doc.text("RESPONSABLE OPERATIVO:", 15, 47);
-        doc.text("Técnico: Gabriel Absalon | M.M.O.", 15, 51);
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(18);
-        doc.setTextColor(0, 0, 0);
-        doc.text("GARANTÍAS Y COBERTURA", 195, 25, { align: "right" });
-
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(10);
-        doc.text(`ASOCIADO A: ${nroPresupuesto}`, 195, 32, { align: "right" });
-        doc.text(`FECHA EMISIÓN: ${fechaPresupuesto}`, 195, 38, { align: "right" });
-        doc.text(`CLIENTE: ${nombreCliente}`, 195, 44, { align: "right" });
-
-        doc.setDrawColor(210, 210, 210);
-        doc.setLineWidth(0.3);
-        doc.line(15, 55, 195, 55);
-
-        let yGarantia = 65;
-
-        doc.setFillColor(239, 239, 239);
-        doc.rect(15, yGarantia, 180, 7.5, "FD");
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(10);
-        doc.setTextColor(0, 0, 0);
-        doc.text("1. ALCANCE Y CONDICIONES DE APLICACIÓN DE LA GARANTÍA", 19, yGarantia + 5);
-
-        yGarantia += 12;
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9);
-
-        const textoAplica = datos.garantiaAplica ||
-            "La presente garantía cubre fallas de ejecución, defectos de ensamblado o vicios ocultos derivados exclusivamente de la mano de obra aplicada en los trabajos detallados en el comprobante principal. Esta cobertura posee una validez de 12 meses a partir de la fecha de entrega y conformidad de la obra.";
-
-        const lineasAplica = doc.splitTextToSize(textoAplica, 172);
-        doc.text(lineasAplica, 19, yGarantia);
-
-        yGarantia += (lineasAplica.length * 5) + 12;
-
-        doc.setFillColor(239, 239, 239);
-        doc.rect(15, yGarantia, 180, 7.5, "FD");
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(10);
-        doc.text("2. EXCLUSIONES Y PÉRDIDA DE COBERTURA", 19, yGarantia + 5);
-
-        yGarantia += 12;
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9);
-
-        const textoExclusiones = datos.garantiaExclusiones ||
-            "Quedan expresamente excluidas de la garantía las siguientes situaciones:\n" +
-            "• Intervención o modificación de las instalaciones por parte de terceros no autorizados.\n" +
-            "• Daños provocados por mal uso, sobrecargas eléctricas, humedad ajena a la estructura o factores climáticos extremos.\n" +
-            "• Desgaste natural de insumos y materiales provistos directamente por el cliente.";
-
-        const lineasExclusiones = doc.splitTextToSize(textoExclusiones, 172);
-        doc.text(lineasExclusiones, 19, yGarantia);
-
-        dibujarPieDePagina(false);
+        renderizarGarantiaEnDoc(doc, datos);
     }
 
     const nombreBase = esFactura ? "Factura" : (datos.esGarantia ? "Garantia" : "Presupuesto");
