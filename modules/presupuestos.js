@@ -5,25 +5,64 @@
 
 import { getAll, save, update, getNextNumero, getById } from "./storage.js";
 
-const obtenerSiguienteCorrelativo = (presupuestos = [], proximoInicial = 36) => {
-    let maxExistente = 0;
+const parsearFechaPartes = (fechaStr = "") => {
+    const limpio = String(fechaStr || "").trim();
+    const hoy = new Date();
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(limpio)) {
+        const [anio, mes] = limpio.split("-");
+        return { anio2: anio.slice(-2), mes2: mes, claveMes: `${anio}-${mes}` };
+    }
+
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(limpio)) {
+        const [, mes, anio] = limpio.split("/");
+        const mes2 = String(mes).padStart(2, "0");
+        return { anio2: String(anio).slice(-2), mes2, claveMes: `${anio}-${mes2}` };
+    }
+
+    const anioActual = String(hoy.getFullYear());
+    const mesActual = String(hoy.getMonth() + 1).padStart(2, "0");
+    return { anio2: anioActual.slice(-2), mes2: mesActual, claveMes: `${anioActual}-${mesActual}` };
+};
+
+const obtenerCorrelativoMensual = (presupuestos = [], fechaStr = "") => {
+    const { anio2, mes2, claveMes } = parsearFechaPartes(fechaStr);
+    const prefijoAnioMes = `${anio2}${mes2}`;
+    let maxDelMes = 0;
 
     for (const p of presupuestos) {
-        const raw = String(p.numeroFormat ?? p.numero ?? p.id ?? "");
-        const match = raw.match(/(\d+)$/);
-        if (match) {
-            const n = Number(match[1]);
-            if (!Number.isNaN(n) && n > maxExistente) {
-                maxExistente = n;
+        const partesDoc = parsearFechaPartes(p.fecha || "");
+        const rawNum = String(p.numeroFormat ?? p.numero ?? "");
+        const match6 = rawNum.match(/(\d{2})(\d{2})(\d{2,})$/);
+
+        const coincideMesPorFecha = partesDoc.claveMes === claveMes;
+        const coincideMesPorCodigo = match6 && `${match6[1]}${match6[2]}` === prefijoAnioMes;
+
+        if (coincideMesPorFecha || coincideMesPorCodigo) {
+            let seq = 0;
+            if (match6 && `${match6[1]}${match6[2]}` === prefijoAnioMes) {
+                seq = Number(match6[3]);
+            } else {
+                const matchFinal = rawNum.match(/(\d+)$/);
+                if (matchFinal) {
+                    const n = Number(matchFinal[1]);
+                    if (n < 1000) seq = n;
+                }
+            }
+            if (!Number.isNaN(seq) && seq > maxDelMes) {
+                maxDelMes = seq;
             }
         }
     }
 
-    const siguienteNumero = maxExistente < proximoInicial ? proximoInicial : maxExistente + 1;
+    const siguienteSeq = maxDelMes + 1;
+    const seqFormateado = String(siguienteSeq).padStart(2, "0");
+    const codigoMensual = `${anio2}${mes2}${seqFormateado}`;
 
     return {
-        numero: siguienteNumero,
-        formateado: String(siguienteNumero).padStart(4, "0")
+        numero: codigoMensual,
+        secuencia: siguienteSeq,
+        formateado: codigoMensual
     };
 };
 
@@ -125,8 +164,11 @@ export const presupuestos = {
                         if (estadoSel === "Enviado") prefijoLetra = "E";
                         if (estadoSel === "Finalizado") prefijoLetra = "T";
 
-                        const matchNum = String(p.numeroFormat || p.numero || p.id || "").match(/(\d+)$/);
-                        const corr4 = matchNum ? String(Number(matchNum[1])).padStart(4, "0") : String(p.id).padStart(4, "0");
+                        const matchCod = String(p.numeroFormat || p.numero || "").match(/(\d{6,})$/);
+                        const corrMensual = matchCod ? matchCod[1] : obtenerCorrelativoMensual(
+                            (await getAll("presupuestos")) || [],
+                            document.getElementById("fecha").value
+                        ).formateado;
 
                         const especs = [];
                         document.querySelectorAll(".especialidad:checked").forEach(cb => especs.push(cb.value));
@@ -136,7 +178,7 @@ export const presupuestos = {
                             fecha: document.getElementById("fecha").value,
                             estado: estadoSel,
                             prefijo: prefijoLetra,
-                            numeroFormat: `${prefijoLetra}-${corr4}`,
+                            numeroFormat: `${prefijoLetra}-${corrMensual}`,
                             cliente: Number(document.getElementById("cliente").value),
                             especialidades: especs,
                             incluirIva: document.getElementById("incluirIva") ? document.getElementById("incluirIva").checked : true,
@@ -355,6 +397,7 @@ export const presupuestos = {
         </div>
 
         <div class="mt-3" style="margin-bottom:30px; text-align:right; display:flex; justify-content:flex-end; gap:12px; flex-wrap: wrap;">
+            <button id="btnReciboObrero" style="padding:12px 20px; font-size:15px; background:#1d4ed8; color:white; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">👷 Recibo Obrero</button>
             <button id="btnListaCompras" style="padding:12px 20px; font-size:15px; background:#475569; color:white; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">📋 Lista de Compras</button>
             <button id="btnPDF" style="padding:12px 25px; font-size:16px; background:#b71c1c; color:white; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">📄 Crear PDF</button>
             <button id="btnGuardar" style="padding:12px 25px; font-size:16px; background:#104E2E; color:white; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">💾 Guardar Presupuesto</button>
@@ -446,6 +489,7 @@ export const presupuestos = {
         document.getElementById("btnGuardar").onclick = () => this.guardarPresupuesto();
         document.getElementById("btnPDF").onclick = () => this.generarPDF();
         document.getElementById("btnListaCompras").onclick = () => this.generarPDFListaCompras();
+        document.getElementById("btnReciboObrero").onclick = () => this.abrirModalReciboObrero();
 
         document.querySelectorAll(".especialidad").forEach(cb => {
             cb.addEventListener("change", () => {
@@ -455,6 +499,106 @@ export const presupuestos = {
                 }
             });
         });
+    },
+
+    abrirModalReciboObrero() {
+        const hoyArg = new Date().toLocaleDateString("es-AR");
+        const fechaInput = document.getElementById("fecha")?.value || "";
+        const { formateado: codigoRef } = obtenerCorrelativoMensual([], fechaInput);
+
+        const modal = document.createElement("div");
+        modal.id = "modalReciboObrero";
+        Object.assign(modal.style, {
+            position: "fixed",
+            top: "0",
+            left: "0",
+            width: "100vw",
+            height: "100vh",
+            backgroundColor: "rgba(0,0,0,0.5)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            zIndex: "99999"
+        });
+
+        modal.innerHTML = `
+            <div style="background:white; padding:22px; border-radius:8px; width:430px; max-width:92%; font-family:sans-serif; box-shadow:0 4px 12px rgba(0,0,0,0.25);">
+                <h3 style="margin-top:0; color:#104E2E;">👷 Recibo para Obrero</h3>
+                <p style="font-size:13px; color:#475569; margin-bottom:14px;">Comprobante de pago por jornada, adelanto o tarea.</p>
+
+                <label style="font-size:13px; font-weight:bold;">Nombre y Apellido del Obrero</label>
+                <input id="obrNombre" type="text" placeholder="Ej: Juan Pérez" style="width:100%; padding:8px; margin:4px 0 12px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:4px;">
+
+                <div style="display:flex; gap:10px;">
+                    <div style="flex:1;">
+                        <label style="font-size:13px; font-weight:bold;">DNI / CUIL</label>
+                        <input id="obrDoc" type="text" placeholder="Ej: 30123456" style="width:100%; padding:8px; margin:4px 0 12px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:4px;">
+                    </div>
+                    <div style="flex:1;">
+                        <label style="font-size:13px; font-weight:bold;">Fecha Emisión</label>
+                        <input id="obrFecha" type="text" value="${hoyArg}" style="width:100%; padding:8px; margin:4px 0 12px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:4px;">
+                    </div>
+                </div>
+
+                <div style="display:flex; gap:10px;">
+                    <div style="flex:1;">
+                        <label style="font-size:13px; font-weight:bold;">Monto Abonado ($)</label>
+                        <input id="obrMonto" type="number" step="0.01" placeholder="0.00" style="width:100%; padding:8px; margin:4px 0 12px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:4px;">
+                    </div>
+                    <div style="flex:1;">
+                        <label style="font-size:13px; font-weight:bold;">Medio de Pago</label>
+                        <select id="obrMedio" style="width:100%; padding:8px; margin:4px 0 12px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:4px;">
+                            <option value="Efectivo">Efectivo</option>
+                            <option value="Transferencia">Transferencia</option>
+                            <option value="Mercado Pago">Mercado Pago</option>
+                        </select>
+                    </div>
+                </div>
+
+                <label style="font-size:13px; font-weight:bold;">Concepto / Detalle del Trabajo</label>
+                <textarea id="obrAclaracion" rows="3" placeholder="Ej: Pago de jornada / adelanto por obra..." style="width:100%; padding:8px; margin:4px 0 16px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:4px;">Pago correspondiente a tareas de obra / mano de obra.</textarea>
+
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <button id="btnCancelarReciboObrero" style="padding:8px 14px; background:#e2e8f0; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">Cancelar</button>
+                    <button id="btnConfirmarReciboObrero" style="padding:8px 14px; background:#104E2E; color:white; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">📄 Descargar Recibo</button>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+
+        document.getElementById("btnCancelarReciboObrero").onclick = () => modal.remove();
+        document.getElementById("btnConfirmarReciboObrero").onclick = async () => {
+            const nombreObrero = document.getElementById("obrNombre").value.trim();
+            if (!nombreObrero) {
+                alert("⚠️ Ingresá el nombre del obrero.");
+                return;
+            }
+
+            const docObrero = document.getElementById("obrDoc").value.trim();
+            const fechaEmision = document.getElementById("obrFecha").value.trim() || hoyArg;
+            const monto = Number(document.getElementById("obrMonto").value || 0);
+            const medio = document.getElementById("obrMedio").value;
+            const detalle = document.getElementById("obrAclaracion").value.trim();
+
+            const { exportarPresupuestoPDF } = await import("./pdf.js");
+            await exportarPresupuestoPDF({
+                esRecibo: true,
+                numero: `OBR-${codigoRef}`,
+                fecha: fechaEmision,
+                clienteNombre: nombreObrero,
+                clienteDireccion: "",
+                clienteTelefono: "",
+                clienteTipoDoc: "DNI/CUIL",
+                clienteNumDoc: docObrero,
+                montoRecibido: monto,
+                medioPago: medio,
+                aclaracion: `Obrero: ${nombreObrero}${docObrero ? ` (${docObrero})` : ""} — ${detalle}`,
+                logo: "./logo_083121.png"
+            });
+
+            modal.remove();
+        };
     },
 
     crearFilaMaterial() {
@@ -640,15 +784,16 @@ export const presupuestos = {
             return;
         }
 
+        const fechaValor = document.getElementById("fecha").value;
         const listaExistente = (await getAll("presupuestos")) || [];
-        const { numero: proxId, formateado: correlativo4 } = obtenerSiguienteCorrelativo(listaExistente, 36);
+        const { formateado: correlativoMensual } = obtenerCorrelativoMensual(listaExistente, fechaValor);
         const estadoSel = document.getElementById("estado").value;
 
         let prefijoLetra = "B";
         if (estadoSel === "Enviado") prefijoLetra = "E";
         if (estadoSel === "Finalizado") prefijoLetra = "T";
 
-        const numeroPresupuestoConLetra = `${prefijoLetra}-${correlativo4}`;
+        const numeroPresupuestoConLetra = `${prefijoLetra}-${correlativoMensual}`;
         const specs = [];
         document.querySelectorAll(".especialidad:checked").forEach(cb => specs.push(cb.value));
 
@@ -661,10 +806,10 @@ export const presupuestos = {
         const subtotal = totalMat + totalMO;
 
         const datos = {
-            id: proxId,
-            numero: proxId,
+            id: Date.now(),
+            numero: correlativoMensual,
             numeroFormat: numeroPresupuestoConLetra,
-            fecha: document.getElementById("fecha").value,
+            fecha: fechaValor,
             estado: estadoSel,
             cliente: Number(idCliente),
             especialidades: specs,
@@ -738,13 +883,14 @@ export const presupuestos = {
         const { getById, getAll } = await import("./storage.js");
         const { exportarPresupuestoPDF } = await import("./pdf.js");
 
+        const fechaValor = document.getElementById("fecha").value;
         const presupuestosExistentes = (await getAll("presupuestos")) || [];
-        const { formateado: correlativo4 } = obtenerSiguienteCorrelativo(presupuestosExistentes, 36);
+        const { formateado: correlativoMensual } = obtenerCorrelativoMensual(presupuestosExistentes, fechaValor);
         const estadoSel = document.getElementById("estado") ? document.getElementById("estado").value : "Borrador";
         let letra = "B";
         if (estadoSel === "Enviado") letra = "E";
         if (estadoSel === "Finalizado") letra = "T";
-        const numeroRealPresupuesto = `${letra}-${correlativo4}`;
+        const numeroRealPresupuesto = `${letra}-${correlativoMensual}`;
 
         const clienteData = await getById("clientes", Number(idCliente)) || {};
 
@@ -786,7 +932,7 @@ export const presupuestos = {
         const columnaTotalIva = ivaMateriales + ivaManoObra;
         const totalAPagarFinal = columnaTotalNeto + columnaTotalIva;
 
-        const fechaInput = document.getElementById("fecha").value.split("-").reverse().join("/");
+        const fechaInput = fechaValor.split("-").reverse().join("/");
         const tiempoCant = document.getElementById("tiempoCantidad").value || "1";
         const tiempoUnidad = document.getElementById("tiempoUnidad").value || "Días";
         const observacionesInput = document.getElementById("descripcionTrabajo") ? document.getElementById("descripcionTrabajo").value.trim() : "";
