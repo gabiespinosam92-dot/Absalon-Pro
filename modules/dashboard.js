@@ -1,7 +1,7 @@
 /* ==========================================================
    ABSALON PRO
    modules/dashboard.js
-   Sprint 9.0 - Caja del Mes: ÚNICAMENTE Mano de Obra
+   Sprint 9.5 - Mano de Obra Real, Agenda Sincronizada y Garantías por Vencer
 ========================================================== */
 import { getAll } from "./storage.js";
 
@@ -9,79 +9,238 @@ class Dashboard {
     constructor() {
         this.clientes = [];
         this.presupuestos = [];
+        this.plantillasGarantias = [];
     }
 
     async load() {
         this.workspace = document.getElementById("workspace");
-        
-        this.clientes = await getAll("clientes") || [];
-        this.presupuestos = await getAll("presupuestos") || [];
-        this.plantillasGarantias = await getAll("garantias") || [];
+
+        try {
+            this.clientes = (await getAll("clientes")) || [];
+            this.presupuestos = (await getAll("presupuestos")) || [];
+            this.plantillasGarantias = (await getAll("garantias")) || [];
+        } catch (err) {
+            console.error("Error cargando datos en Dashboard:", err);
+        }
 
         await this.render();
+    }
+
+    _parseMonto(val) {
+        if (val === null || val === undefined) return 0;
+        if (typeof val === "number") return isNaN(val) ? 0 : val;
+        let str = String(val).replace(/\s/g, "").replace(/\$/g, "");
+        if (str.includes(",") && str.includes(".")) {
+            if (str.indexOf(".") < str.indexOf(",")) {
+                str = str.replace(/\./g, "").replace(",", ".");
+            } else {
+                str = str.replace(/,/g, "");
+            }
+        } else if (str.includes(",")) {
+            str = str.replace(",", ".");
+        }
+        const n = parseFloat(str);
+        return isNaN(n) ? 0 : n;
+    }
+
+    _parseFechaLocal(fechaStr) {
+        if (!fechaStr) return null;
+        const limpio = String(fechaStr).trim();
+
+        if (/^\d{4}-\d{2}-\d{2}$/.test(limpio)) {
+            const [y, m, d] = limpio.split("-").map(Number);
+            return new Date(y, m - 1, d);
+        }
+
+        if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(limpio)) {
+            const [d, m, y] = limpio.split("/").map(Number);
+            return new Date(y, m - 1, d);
+        }
+
+        const dt = new Date(limpio);
+        return isNaN(dt.getTime()) ? null : new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    }
+
+    _esDelMesActual(fechaStr, hoy = new Date()) {
+        const dt = this._parseFechaLocal(fechaStr);
+        if (!dt) return false;
+        return dt.getFullYear() === hoy.getFullYear() && dt.getMonth() === hoy.getMonth();
+    }
+
+    _esFinalizado(p) {
+        const est = String(p.estado || "").toLowerCase().trim();
+        const pref = String(p.prefijo || "").toLowerCase().trim();
+        const num = String(p.numeroFormat || p.numero || "").toLowerCase().trim();
+        return ["finalizado", "terminado", "completado", "cobrado"].includes(est) || pref === "t" || num.startsWith("t-");
+    }
+
+    _obtenerManoObraPresupuesto(p) {
+        if (Array.isArray(p.manoObraDetalle) && p.manoObraDetalle.length > 0) {
+            return p.manoObraDetalle.reduce((sum, item) => {
+                const tot = this._parseMonto(item.total);
+                if (tot > 0) return sum + tot;
+                const cant = Number(item.cantidad || 1);
+                const prec = this._parseMonto(item.precio || item.valor || 0);
+                return sum + cant * prec;
+            }, 0);
+        }
+
+        if (Array.isArray(p.manoObraItems) && p.manoObraItems.length > 0) {
+            return p.manoObraItems.reduce((sum, item) => {
+                const cant = Number(item.cantidad || 1);
+                const prec = this._parseMonto(item.precio || item.valor || 0);
+                return sum + cant * prec;
+            }, 0);
+        }
+
+        if (Array.isArray(p.materiales) && p.materiales.length > 0) {
+            const totMat = p.materiales.reduce((sum, m) => sum + this._parseMonto(m.total || 0), 0);
+            const totDoc = this._parseMonto(p.totalGeneral || p.total || 0);
+            return Math.max(0, totDoc - totMat);
+        }
+
+        return this._parseMonto(p.manoDeObra || p.manoObra || 0);
+    }
+
+    _obtenerNombreCliente(clienteRef) {
+        if (!clienteRef) return "Cliente Registrado";
+        const encontrado = this.clientes.find(
+            c => String(c.id) === String(clienteRef) || String(c.nombre).toLowerCase() === String(clienteRef).toLowerCase()
+        );
+        return encontrado ? encontrado.nombre : String(clienteRef);
+    }
+
+    _obtenerObrasAgendadasFrescas() {
+        let obrasLocal = [];
+        try {
+            obrasLocal = JSON.parse(localStorage.getItem("agenda_obras")) || [];
+        } catch (e) {
+            obrasLocal = [];
+        }
+
+        // También incluimos presupuestos que tengan fecha de programación/salida o seguimiento si no están duplicados
+        const extrasDesdePresupuestos = this.presupuestos
+            .filter(p => p.fechaProgramada || p.fechaSalida || p.fechaAgenda)
+            .map(p => ({
+                id: `p-${p.id}`,
+                presupuestoId: p.numeroFormat || p.numero || p.id,
+                cliente: this._obtenerNombreCliente(p.cliente),
+                especialidad: Array.isArray(p.especialidades) && p.especialidades.length > 0
+                    ? p.especialidades.join(", ")
+                    : "Servicio Integral",
+                fecha: p.fechaProgramada || p.fechaSalida || p.fechaAgenda
+            }));
+
+        const combinadas = [...obrasLocal];
+        extrasDesdePresupuestos.forEach(ext => {
+            const yaExiste = combinadas.some(
+                o => String(o.presupuestoId) === String(ext.presupuestoId) && String(o.fecha) === String(ext.fecha)
+            );
+            if (!yaExiste) combinadas.push(ext);
+        });
+
+        return combinadas;
+    }
+
+    _calcularGarantiasProximasAVencer(hoy = new Date()) {
+        const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+        const diasAviso = 15;
+        const alertas = [];
+
+        const finalizados = this.presupuestos.filter(p => this._esFinalizado(p));
+
+        finalizados.forEach(p => {
+            const fechaBase = this._parseFechaLocal(p.fechaFin || p.fechaFinalizacion || p.fecha);
+            if (!fechaBase) return;
+
+            const garantiaId = p["garantíaId"] || p.garantiaId || "";
+            const plantilla = this.plantillasGarantias.find(g => String(g.id) === String(garantiaId));
+
+            // Si tiene garantía vinculada o es trabajo finalizado, calculamos días de duración
+            let diasDuracion = 30;
+            let tituloGarantia = plantilla ? (plantilla.titulo || plantilla.nombre || "Garantía") : "Garantía de Obra";
+
+            if (plantilla && plantilla.duracion) {
+                const txt = String(plantilla.duracion).toLowerCase();
+                const matchNum = txt.match(/(\d+)/);
+                const cant = matchNum ? Number(matchNum[1]) : 30;
+                if (txt.includes("año") || txt.includes("ano")) {
+                    diasDuracion = cant * 365;
+                } else if (txt.includes("mes")) {
+                    diasDuracion = cant * 30;
+                } else if (txt.includes("semana")) {
+                    diasDuracion = cant * 7;
+                } else {
+                    diasDuracion = cant;
+                }
+            }
+
+            const fechaVencimiento = new Date(fechaBase.getFullYear(), fechaBase.getMonth(), fechaBase.getDate() + diasDuracion);
+            const diffDias = Math.round((fechaVencimiento - inicioHoy) / (1000 * 60 * 60 * 24));
+
+            if (diffDias >= 0 && diffDias <= diasAviso) {
+                alertas.push({
+                    id: p.id,
+                    orden: p.numeroFormat || p.numero || p.id,
+                    cliente: this._obtenerNombreCliente(p.cliente),
+                    garantia: tituloGarantia,
+                    fechaVencimiento,
+                    diasRestantes: diffDias
+                });
+            }
+        });
+
+        alertas.sort((a, b) => a.diasRestantes - b.diasRestantes);
+        return alertas;
     }
 
     async render() {
         this.workspace = document.getElementById("workspace");
         if (!this.workspace) return;
 
+        const hoy = new Date();
         const totalClientes = this.clientes.length;
 
         /* =====================================================
-           1. GANANCIA REAL ($$$): SUMA SÓLO MANO DE OBRA
+           1. CAJA DEL MES: MANO DE OBRA DE TRABAJOS FINALIZADOS DEL MES
         ===================================================== */
-        const totalTerminadosManoObra = this.presupuestos
-            .filter(p => {
-                const estadoNorm = String(p.estado || "").toLowerCase().trim();
-                return estadoNorm === "finalizado";
-            })
-            .reduce((suma, p) => {
-                // Sumamos únicamente los ítems dentro del array de mano de obra
-                const manoObraTotal = (p.manoObraItems || []).reduce((sub, item) => {
-                    const cant = Number(item.cantidad || 1);
-                    const precio = Number(item.precio || item.valor || 0);
-                    return sub + (cant * precio);
-                }, 0);
-                return suma + manoObraTotal;
-            }, 0);
+        const finalizadosMes = this.presupuestos.filter(
+            p => this._esFinalizado(p) && this._esDelMesActual(p.fecha, hoy)
+        );
+
+        const totalTerminadosManoObra = finalizadosMes.reduce(
+            (suma, p) => suma + this._obtenerManoObraPresupuesto(p),
+            0
+        );
 
         /* =====================================================
-           2. RESUMEN OPERATIVO DE OBRAS REAL
+           2. RESUMEN OPERATIVO DE OBRAS Y AGENDA
         ===================================================== */
         const enEjecucionCount = this.presupuestos.filter(p => {
             const estadoNorm = String(p.estado || "").toLowerCase().trim();
-            return estadoNorm === "aprobado";
+            return ["aprobado", "en ejecucion", "en ejecución", "en curso", "enviado"].includes(estadoNorm);
         }).length;
 
-        const garantiasVigentesCount = this.presupuestos.filter(p => {
-            const estadoNorm = String(p.estado || "").toLowerCase().trim();
-            return estadoNorm === "finalizado";
-        }).length;
+        const garantiasVigentesCount = this.presupuestos.filter(p => this._esFinalizado(p)).length;
 
-        /* =====================================================
-           3. PROGRAMADOS DE LA SEMANA
-        ===================================================== */
-        const obrasAgendadas = JSON.parse(localStorage.getItem("agenda_obras")) || [];
-        const hoy = new Date();
-        hoy.setHours(0, 0, 0, 0);
-        
-        const sieteDiasDespues = new Date();
-        sieteDiasDespues.setDate(hoy.getDate() + 7);
+        const obrasAgendadas = this._obtenerObrasAgendadasFrescas();
+        const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+        const sieteDiasDespues = new Date(inicioHoy);
+        sieteDiasDespues.setDate(inicioHoy.getDate() + 7);
         sieteDiasDespues.setHours(23, 59, 59, 999);
 
         const programadosSemanaCount = obrasAgendadas.filter(o => {
-            if (!o.fecha) return false;
-            const parts = o.fecha.split("-");
-            if (parts.length !== 3) return false;
-            const fechaObra = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-            return fechaObra >= hoy && fechaObra <= sieteDiasDespues;
+            const fechaObra = this._parseFechaLocal(o.fecha);
+            if (!fechaObra) return false;
+            return fechaObra >= inicioHoy && fechaObra <= sieteDiasDespues;
         }).length;
 
-        // Renderizado en tu panel de control
+        const garantiasPorVencer = this._calcularGarantiasProximasAVencer(hoy);
+
         this.workspace.innerHTML = `
         <div class="card" style="border-left: 5px solid #104E2E;">
             <h2>👋 ¡Buen día, Gabriel!</h2>
-            <p class="text-muted" style="text-transform: capitalize; font-size: 0.9rem;">${new Date().toLocaleDateString("es-AR", { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
+            <p class="text-muted" style="text-transform: capitalize; font-size: 0.9rem;">${hoy.toLocaleDateString("es-AR", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}</p>
         </div>
 
         <div class="grid-dashboard" style="margin-top: 15px;">
@@ -95,6 +254,41 @@ class Dashboard {
             </div>
         </div>
 
+        <div class="card mt-3" style="border-left: 5px solid ${garantiasPorVencer.length > 0 ? "#d97706" : "#104E2E"};">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                <h3 style="margin:0; color:#104E2E; display:flex; align-items:center; gap:8px;">
+                    🛡️ Garantías Próximas a Vencer (Próximos 15 días)
+                </h3>
+                <button id="btnIrGarantias" style="background:none; border:none; color:#104E2E; font-weight:bold; cursor:pointer; font-size:0.85rem;">
+                    Ver Garantías →
+                </button>
+            </div>
+            <div id="widgetGarantiasVencer">
+                ${
+                    garantiasPorVencer.length === 0
+                        ? `<p class="text-muted" style="margin:0; font-size:0.9rem;">No hay garantías por vencer en los próximos 15 días.</p>`
+                        : garantiasPorVencer
+                              .map(g => {
+                                  const vencStr = g.fechaVencimiento.toLocaleDateString("es-AR");
+                                  const textoDias = g.diasRestantes === 0 ? "¡Vence hoy!" : `Vence en ${g.diasRestantes} día(s)`;
+                                  return `
+                                  <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; margin-bottom:6px; gap:10px;">
+                                      <div>
+                                          <strong style="color:#92400e;">👤 ${g.cliente}</strong>
+                                          <span style="display:block; font-size:0.82rem; color:#78350f;">
+                                              ${g.garantia} · Orden ${g.orden} · Vence el ${vencStr}
+                                          </span>
+                                      </div>
+                                      <span style="background:#d97706; color:white; padding:4px 10px; border-radius:12px; font-size:0.75rem; font-weight:bold; white-space:nowrap;">
+                                          ${textoDias}
+                                      </span>
+                                  </div>`;
+                              })
+                              .join("")
+                }
+            </div>
+        </div>
+
         <div class="card mt-3">
             <h3 style="display: flex; align-items: center; gap: 8px; color: #104E2E; margin-bottom: 5px;">📊 Resumen Operativo de Obras</h3>
             <p class="text-muted" style="font-size:0.85rem; margin-bottom: 15px;">Sincronizado en tiempo real con tus órdenes de servicio.</p>
@@ -102,15 +296,15 @@ class Dashboard {
             <div style="font-family: monospace; font-size: 1.1rem; line-height: 2; background: rgba(0,0,0,0.15); padding: 15px; border-radius: 8px; border: 1px solid var(--border);">
                 <p style="margin: 0; display: flex; justify-content: space-between;">
                     <span>🛠 Trabajos en Ejecución (Aprobados)</span>
-                    <span style="color: #e67e22; font-weight: bold;">${enEjecucionCount.toString().padStart(2, '0')}</span>
+                    <span style="color: #e67e22; font-weight: bold;">${enEjecucionCount.toString().padStart(2, "0")}</span>
                 </p>
                 <p style="margin: 0; display: flex; justify-content: space-between;">
                     <span>📅 Programados de la Semana......</span>
-                    <span style="color: #9b59b6; font-weight: bold;">${programadosSemanaCount.toString().padStart(2, '0')}</span>
+                    <span style="color: #9b59b6; font-weight: bold;">${programadosSemanaCount.toString().padStart(2, "0")}</span>
                 </p>
                 <p style="margin: 0; display: flex; justify-content: space-between;">
                     <span>🛡 Obras Entregadas (Con Garantía)</span>
-                    <span style="color: #f1c40f; font-weight: bold;">${garantiasVigentesCount.toString().padStart(2, '0')}</span>
+                    <span style="color: #f1c40f; font-weight: bold;">${garantiasVigentesCount.toString().padStart(2, "0")}</span>
                 </p>
             </div>
         </div>
@@ -138,8 +332,16 @@ class Dashboard {
         </div>
         `;
 
+        const btnIrGarantias = document.getElementById("btnIrGarantias");
+        if (btnIrGarantias) {
+            btnIrGarantias.onclick = () => {
+                const btnGar = document.querySelector('[data-view="garantias"]');
+                if (btnGar) btnGar.click();
+            };
+        }
+
         this.renderAgendaAlertas();
-        this.renderWidgetAgenda(obrasAgendadas); 
+        this.renderWidgetAgenda(obrasAgendadas, inicioHoy);
     }
 
     renderAgendaAlertas() {
@@ -152,21 +354,24 @@ class Dashboard {
             return;
         }
 
-        conSeguimiento.sort((a, b) => new Date(a.fechaSeguimiento) - new Date(b.fechaSeguimiento));
+        conSeguimiento.sort((a, b) => {
+            const fa = this._parseFechaLocal(a.fechaSeguimiento) || new Date(0);
+            const fb = this._parseFechaLocal(b.fechaSeguimiento) || new Date(0);
+            return fa - fb;
+        });
 
         let html = "";
         conSeguimiento.forEach(p => {
-            let nombreCliente = p.cliente;
-            if (typeof p.cliente === "number" || !isNaN(p.cliente)) {
-                const cliObj = this.clientes.find(c => Number(c.id) === Number(p.cliente));
-                if (cliObj) nombreCliente = cliObj.nombre;
-            }
+            const nombreCliente = this._obtenerNombreCliente(p.cliente);
+            const fechaFmt = p.fechaSeguimiento.includes("-")
+                ? p.fechaSeguimiento.split("-").reverse().join("/")
+                : p.fechaSeguimiento;
 
             html += `
             <div class="flex-between py-2 border-bottom" style="gap:10px; background: rgba(255,255,255,0.01); margin-bottom:5px; padding:8px; border-radius:6px;">
                 <div>
-                    <strong>🔔 Contactar a: ${nombreCliente || "Cliente Registrado"}</strong><br>
-                    <small class="text-muted">Orden N° ${p.numero || p.id} | Programado para: ${p.fechaSeguimiento.split("-").reverse().join("/")}</small>
+                    <strong>🔔 Contactar a: ${nombreCliente}</strong><br>
+                    <small class="text-muted">Orden N° ${p.numeroFormat || p.numero || p.id} | Programado para: ${fechaFmt}</small>
                 </div>
                 <button class="btn-secondary btnAbrirAgenda" data-id="${p.id}" style="padding:4px 10px; font-size:0.85rem; cursor:pointer; height:fit-content;">🔍 Ver Orden</button>
             </div>
@@ -195,60 +400,45 @@ class Dashboard {
         });
     }
 
-    renderWidgetAgenda(obras) {
+    renderWidgetAgenda(obras, hoy = new Date()) {
         const contenedorWidget = document.getElementById("widgetAgendaDashboard");
         if (!contenedorWidget) return;
 
-        if (obras.length === 0) {
-            contenedorWidget.innerHTML = `<p class="text-muted" style="text-align:center; padding:15px;">No hay trabajos programados en tu agenda de obras.</p>`;
-            return;
-        }
+        const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
 
-        const hoy = new Date();
-        hoy.setHours(0, 0, 0, 0);
-
-        const obrasFuturas = obras
-            .filter(o => {
-                if (!o.fecha) return false;
-                const parts = o.fecha.split("-");
-                if (parts.length !== 3) return false;
-                const fechaObra = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-                return fechaObra >= hoy;
-            })
-            .sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
+        const obrasFuturas = (obras || [])
+            .map(o => ({ ...o, _fechaObj: this._parseFechaLocal(o.fecha) }))
+            .filter(o => o._fechaObj && o._fechaObj >= inicioHoy)
+            .sort((a, b) => a._fechaObj - b._fechaObj);
 
         if (obrasFuturas.length === 0) {
             contenedorWidget.innerHTML = `<p class="text-muted" style="text-align:center; padding:15px;">No tenés salidas de obras agendadas a partir de hoy.</p>`;
-            return;
+        } else {
+            const proximas = obrasFuturas.slice(0, 3);
+
+            contenedorWidget.innerHTML = proximas
+                .map(o => {
+                    const fechaFormateada = o._fechaObj.toLocaleDateString("es-AR");
+                    const refPresupuesto =
+                        o.presupuestoId && o.presupuestoId !== "manual" && o.presupuestoId !== "Manual"
+                            ? `(Orden N° ${o.presupuestoId})`
+                            : "(Carga Directa)";
+
+                    return `
+                    <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.05); padding: 8px 0; gap: 10px;">
+                        <div>
+                            <strong style="font-size: 0.95rem; color: var(--text);">👤 ${o.cliente}</strong>
+                            <span style="display: block; font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">
+                                🛠 ${o.especialidad || "Trabajo"} <span style="color: #104E2E; font-weight: 500;">${refPresupuesto}</span>
+                            </span>
+                        </div>
+                        <span style="background: #104E2E; color: white; padding: 4px 10px; border-radius: 12px; font-size: 0.75rem; font-weight: bold; white-space: nowrap;">
+                            📅 ${fechaFormateada}
+                        </span>
+                    </div>`;
+                })
+                .join("");
         }
-
-        const proximas = obrasFuturas.slice(0, 3);
-
-        contenedorWidget.innerHTML = proximas.map(o => {
-            let fechaFormateada = "";
-            if (o.fecha) {
-                const parts = o.fecha.split("-");
-                fechaFormateada = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : o.fecha;
-            }
-
-            const refPresupuesto = o.presupuestoId && o.presupuestoId !== "manual" && o.presupuestoId !== "Manual"
-                ? `(Orden N° ${o.presupuestoId})` 
-                : "(Carga Directa)";
-
-            return `
-            <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.05); padding: 8px 0; gap: 10px;">
-                <div>
-                    <strong style="font-size: 0.95rem; color: var(--text);">👤 ${o.cliente}</strong>
-                    <span style="display: block; font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">
-                        🛠 ${o.especialidad} <span style="color: #104E2E; font-weight: 500;">${refPresupuesto}</span>
-                    </span>
-                </div>
-                <span style="background: #104E2E; color: white; padding: 4px 10px; border-radius: 12px; font-size: 0.75rem; font-weight: bold; white-space: nowrap;">
-                    📅 ${fechaFormateada}
-                </span>
-            </div>
-            `;
-        }).join("");
 
         const btnVerCompleta = document.getElementById("btnVerAgendaCompleta");
         if (btnVerCompleta) {
