@@ -173,6 +173,50 @@ export const presupuestos = {
                         const especs = [];
                         document.querySelectorAll(".especialidad:checked").forEach(cb => especs.push(cb.value));
 
+                        const materialesAct = [];
+                        let totalMatAct = 0;
+                        document.querySelectorAll("#tablaMateriales tbody tr").forEach(fila => {
+                            const comboSel = fila.querySelector(".concepto");
+                            if(comboSel && comboSel.value) {
+                                const cantVal = Number(fila.querySelector(".cantidad").value);
+                                const precioVal = Number(fila.querySelector(".precio").value);
+                                const totalVal = Number(fila.querySelector(".total").value);
+                                totalMatAct += totalVal;
+                                materialesAct.push({
+                                    amount: cantVal,
+                                    cantidad: cantVal,
+                                    idConcepto: comboSel.value,
+                                    descripcion: comboSel.selectedOptions[0].text,
+                                    precio: precioVal,
+                                    total: totalVal
+                                });
+                            }
+                        });
+
+                        const manoObraAct = [];
+                        let totalMOAct = 0;
+                        document.querySelectorAll("#tablaManoObra tbody tr").forEach(fila => {
+                            const comboSel = fila.querySelector(".mo-concepto");
+                            if(comboSel && comboSel.value) {
+                                const cantMO = Number(fila.querySelector(".mo-cantidad").value);
+                                const precioMO = Number(fila.querySelector(".mo-precio").value);
+                                const totalMO = Number(fila.querySelector(".mo-total").value);
+                                totalMOAct += totalMO;
+                                manoObraAct.push({
+                                    cantidad: cantMO,
+                                    unidad: fila.querySelector(".mo-unidad").value,
+                                    idConcepto: comboSel.value,
+                                    descripcion: comboSel.selectedOptions[0].text,
+                                    precio: precioMO,
+                                    total: totalMO
+                                });
+                            }
+                        });
+
+                        const aplicarIvaAct = document.getElementById("incluirIva") ? document.getElementById("incluirIva").checked : true;
+                        const subtotalAct = totalMatAct + totalMOAct;
+                        const totalGeneralAct = aplicarIvaAct ? (subtotalAct * 1.21) : subtotalAct;
+
                         const datosActualizados = {
                             ...p,
                             fecha: document.getElementById("fecha").value,
@@ -181,44 +225,17 @@ export const presupuestos = {
                             numeroFormat: `${prefijoLetra}-${corrMensual}`,
                             cliente: Number(document.getElementById("cliente").value),
                             especialidades: especs,
-                            incluirIva: document.getElementById("incluirIva") ? document.getElementById("incluirIva").checked : true,
+                            incluirIva: aplicarIvaAct,
                             descripcionTrabajo: document.getElementById("descripcionTrabajo") ? document.getElementById("descripcionTrabajo").value.trim() : "",
                             garantíaId: document.getElementById("garantiaVinculada") ? document.getElementById("garantiaVinculada").value : "",
-                            materiales: [],
-                            manoObraDetalle: [],
+                            materiales: materialesAct,
+                            manoObraDetalle: manoObraAct,
+                            totalGeneral: totalGeneralAct,
                             tiempo: {
                                 cantidad: Number(document.getElementById("tiempoCantidad").value),
                                 unidad: document.getElementById("tiempoUnidad").value
                             }
                         };
-
-                        document.querySelectorAll("#tablaMateriales tbody tr").forEach(fila => {
-                            const comboSel = fila.querySelector(".concepto");
-                            if(comboSel && comboSel.value) {
-                                datosActualizados.materiales.push({
-                                    amount: Number(fila.querySelector(".cantidad").value),
-                                    cantidad: Number(fila.querySelector(".cantidad").value),
-                                    idConcepto: comboSel.value,
-                                    descripcion: comboSel.selectedOptions[0].text,
-                                    precio: Number(fila.querySelector(".precio").value),
-                                    total: Number(fila.querySelector(".total").value)
-                                });
-                            }
-                        });
-
-                        document.querySelectorAll("#tablaManoObra tbody tr").forEach(fila => {
-                            const comboSel = fila.querySelector(".mo-concepto");
-                            if(comboSel && comboSel.value) {
-                                datosActualizados.manoObraDetalle.push({
-                                    cantidad: Number(fila.querySelector(".mo-cantidad").value),
-                                    unidad: fila.querySelector(".mo-unidad").value,
-                                    idConcepto: comboSel.value,
-                                    descripcion: comboSel.selectedOptions[0].text,
-                                    precio: Number(fila.querySelector(".mo-precio").value),
-                                    total: Number(fila.querySelector(".mo-total").value)
-                                });
-                            }
-                        });
 
                         await update("presupuestos", datosActualizados);
                         alert("📝 ¡Presupuesto actualizado correctamente!");
