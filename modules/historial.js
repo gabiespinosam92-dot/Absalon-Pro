@@ -4,9 +4,22 @@
 import { getAll } from "./storage.js";
 import { exportarPresupuestoPDF, exportarGarantiaPDF, exportarReciboPDF } from "./pdf.js";
 
-const formatearNumero4Digitos = (valor, fallback = "") => {
-    const match = String(valor || "").match(/(\d+)$/);
-    if (!match) return fallback;
+const formatearNumeroDocumento = (valor, fallback = "") => {
+    const texto = String(valor || "").trim();
+    if (!texto) return fallback;
+
+    const matchPrefijoCodigo = texto.match(/^([A-Za-z]+)-(\d{6,})$/);
+    if (matchPrefijoCodigo) {
+        return `${matchPrefijoCodigo[1].toUpperCase()}-${matchPrefijoCodigo[2]}`;
+    }
+
+    const matchCodigoMensual = texto.match(/^(\d{6,})$/);
+    if (matchCodigoMensual) {
+        return matchCodigoMensual[1];
+    }
+
+    const match = texto.match(/(\d+)$/);
+    if (!match) return fallback || texto;
     return String(Number(match[1])).padStart(4, "0");
 };
 
@@ -113,8 +126,14 @@ class Historial {
             else prefijo = "B";
         }
 
-        const corr4 = formatearNumero4Digitos(p.numeroFormat || p.numero || p.id, String(p.numero || p.id || "S/N"));
-        const numeroFormateado = `${prefijo}-${corr4}`;
+        const nroFormateadoRaw = formatearNumeroDocumento(
+            p.numeroFormat || p.numero || p.id,
+            String(p.numero || p.id || "S/N")
+        );
+        const numeroFormateado = nroFormateadoRaw.includes("-")
+            ? nroFormateadoRaw
+            : `${prefijo}-${nroFormateadoRaw}`;
+
         const tiempoCant = p.tiempo?.cantidad || 1;
         const tiempoUnidad = p.tiempo?.unidad || "Días";
         const garantiaVinculada = this.garantias.find(
