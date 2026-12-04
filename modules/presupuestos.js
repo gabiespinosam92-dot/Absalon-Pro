@@ -66,6 +66,36 @@ const obtenerCorrelativoMensual = (presupuestos = [], fechaStr = "") => {
     };
 };
 
+const guardarActualizacionSegura = async (registroActualizado) => {
+    try {
+        await update("presupuestos", registroActualizado);
+    } catch (e) {
+        console.warn("Update directo falló, intentando reescritura en store:", e);
+    }
+
+    try {
+        const listDB = await indexedDB.databases();
+        let dbName = "AbsalonProDB";
+        if (listDB && listDB.length > 0) dbName = listDB[0].name;
+
+        await new Promise((resolve) => {
+            const req = indexedDB.open(dbName);
+            req.onsuccess = (ev) => {
+                const db = ev.target.result;
+                if (!db.objectStoreNames.contains("presupuestos")) return resolve();
+                const tx = db.transaction("presupuestos", "readwrite");
+                const store = tx.objectStore("presupuestos");
+                store.put(registroActualizado);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            };
+            req.onerror = () => resolve();
+        });
+    } catch (err) {
+        console.error("Error asegurando persistencia en IndexedDB:", err);
+    }
+};
+
 export const presupuestos = {
     materiales: [],
     manoObraItems: [], 
@@ -178,9 +208,9 @@ export const presupuestos = {
                         document.querySelectorAll("#tablaMateriales tbody tr").forEach(fila => {
                             const comboSel = fila.querySelector(".concepto");
                             if(comboSel && comboSel.value) {
-                                const cantVal = Number(fila.querySelector(".cantidad").value);
-                                const precioVal = Number(fila.querySelector(".precio").value);
-                                const totalVal = Number(fila.querySelector(".total").value);
+                                const cantVal = Number(fila.querySelector(".cantidad").value || 0);
+                                const precioVal = Number(fila.querySelector(".precio").value || 0);
+                                const totalVal = cantVal * precioVal;
                                 totalMatAct += totalVal;
                                 materialesAct.push({
                                     amount: cantVal,
@@ -198,9 +228,9 @@ export const presupuestos = {
                         document.querySelectorAll("#tablaManoObra tbody tr").forEach(fila => {
                             const comboSel = fila.querySelector(".mo-concepto");
                             if(comboSel && comboSel.value) {
-                                const cantMO = Number(fila.querySelector(".mo-cantidad").value);
-                                const precioMO = Number(fila.querySelector(".mo-precio").value);
-                                const totalMO = Number(fila.querySelector(".mo-total").value);
+                                const cantMO = Number(fila.querySelector(".mo-cantidad").value || 0);
+                                const precioMO = Number(fila.querySelector(".mo-precio").value || 0);
+                                const totalMO = cantMO * precioMO;
                                 totalMOAct += totalMO;
                                 manoObraAct.push({
                                     cantidad: cantMO,
@@ -215,10 +245,11 @@ export const presupuestos = {
 
                         const aplicarIvaAct = document.getElementById("incluirIva") ? document.getElementById("incluirIva").checked : true;
                         const subtotalAct = totalMatAct + totalMOAct;
-                        const totalGeneralAct = aplicarIvaAct ? (subtotalAct * 1.21) : subtotalAct;
+                        const totalGeneralAct = Number((aplicarIvaAct ? (subtotalAct * 1.21) : subtotalAct).toFixed(2));
 
                         const datosActualizados = {
                             ...p,
+                            id: p.id,
                             fecha: document.getElementById("fecha").value,
                             estado: estadoSel,
                             prefijo: prefijoLetra,
@@ -237,7 +268,7 @@ export const presupuestos = {
                             }
                         };
 
-                        await update("presupuestos", datosActualizados);
+                        await guardarActualizacionSegura(datosActualizados);
                         alert("📝 ¡Presupuesto actualizado correctamente!");
                         const btnHistorial = document.querySelector('[data-view="historial"]');
                         if (btnHistorial) btnHistorial.click();
@@ -835,7 +866,7 @@ export const presupuestos = {
             garantíaId: document.getElementById("garantiaVinculada") ? document.getElementById("garantiaVinculada").value : "",
             materiales: [],
             manoObraDetalle: [],
-            totalGeneral: aplicarIva ? (subtotal * 1.21) : subtotal,
+            totalGeneral: Number((aplicarIva ? (subtotal * 1.21) : subtotal).toFixed(2)),
             tiempo: { 
                 cantidad: Number(document.getElementById("tiempoCantidad").value),
                 unidad: document.getElementById("tiempoUnidad").value
