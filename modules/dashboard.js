@@ -1,9 +1,11 @@
 /* ==========================================================
    ABSALON PRO
    modules/dashboard.js
-   Sprint 9.5 - Mano de Obra Real, Agenda Sincronizada y Garantías por Vencer
+   Sprint 9.6 - Mano de Obra Real, Agenda Sincronizada y Control Automático de Garantías
 ========================================================== */
 import { getAll } from "./storage.js";
+
+const CLAVE_GARANTIAS_EMITIDAS = "absalon_garantias_emitidas";
 
 class Dashboard {
     constructor() {
@@ -118,7 +120,6 @@ class Dashboard {
             obrasLocal = [];
         }
 
-        // También incluimos presupuestos que tengan fecha de programación/salida o seguimiento si no están duplicados
         const extrasDesdePresupuestos = this.presupuestos
             .filter(p => p.fechaProgramada || p.fechaSalida || p.fechaAgenda)
             .map(p => ({
@@ -142,23 +143,55 @@ class Dashboard {
         return combinadas;
     }
 
+    _leerGarantiasEmitidas() {
+        try {
+            const raw = localStorage.getItem(CLAVE_GARANTIAS_EMITIDAS);
+            const lista = raw ? JSON.parse(raw) : [];
+            return Array.isArray(lista) ? lista : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
     _calcularGarantiasProximasAVencer(hoy = new Date()) {
         const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
         const diasAviso = 15;
         const alertas = [];
 
-        const finalizados = this.presupuestos.filter(p => this._esFinalizado(p));
+        // 1. Priorizar garantías generadas y guardadas automáticamente (desde Historial o Garantías)
+        const emitidas = this._leerGarantiasEmitidas();
+        emitidas.forEach(item => {
+            const fechaVenc = this._parseFechaLocal(item.vencimiento || item.fechaVencimiento);
+            if (!fechaVenc) return;
 
+            const diffDias = Math.round((fechaVenc - inicioHoy) / (1000 * 60 * 60 * 24));
+            if (diffDias >= -2 && diffDias <= diasAviso) {
+                alertas.push({
+                    id: item.id || `${item.presupuesto || ""}-${item.cliente || ""}`,
+                    orden: item.presupuesto || item.numeroPresupuesto || "S/N",
+                    cliente: item.cliente || item.clienteNombre || "Cliente Registrado",
+                    garantia: item.titulo || item.garantia || "Garantía Emitida",
+                    fechaVencimiento: fechaVenc,
+                    diasRestantes: diffDias
+                });
+            }
+        });
+
+        // 2. Respaldo desde presupuestos finalizados si no estaban ya en emitidas
+        const finalizados = this.presupuestos.filter(p => this._esFinalizado(p));
         finalizados.forEach(p => {
+            const ordenStr = String(p.numeroFormat || p.numero || p.id || "");
+            const yaRegistrada = alertas.some(a => String(a.orden) === ordenStr);
+            if (yaRegistrada) return;
+
             const fechaBase = this._parseFechaLocal(p.fechaFin || p.fechaFinalizacion || p.fecha);
             if (!fechaBase) return;
 
             const garantiaId = p["garantíaId"] || p.garantiaId || "";
             const plantilla = this.plantillasGarantias.find(g => String(g.id) === String(garantiaId));
 
-            // Si tiene garantía vinculada o es trabajo finalizado, calculamos días de duración
             let diasDuracion = 30;
-            let tituloGarantia = plantilla ? (plantilla.titulo || plantilla.nombre || "Garantía") : "Garantía de Obra";
+            let tituloGarantia = plantilla ? (plantilla.titulo || plantilla.nombre || "Garantía de Obra") : "Garantía de Obra";
 
             if (plantilla && plantilla.duracion) {
                 const txt = String(plantilla.duracion).toLowerCase();
@@ -181,7 +214,7 @@ class Dashboard {
             if (diffDias >= 0 && diffDias <= diasAviso) {
                 alertas.push({
                     id: p.id,
-                    orden: p.numeroFormat || p.numero || p.id,
+                    orden: ordenStr || "S/N",
                     cliente: this._obtenerNombreCliente(p.cliente),
                     garantia: tituloGarantia,
                     fechaVencimiento,
@@ -201,9 +234,6 @@ class Dashboard {
         const hoy = new Date();
         const totalClientes = this.clientes.length;
 
-        /* =====================================================
-           1. CAJA DEL MES: MANO DE OBRA DE TRABAJOS FINALIZADOS DEL MES
-        ===================================================== */
         const finalizadosMes = this.presupuestos.filter(
             p => this._esFinalizado(p) && this._esDelMesActual(p.fecha, hoy)
         );
@@ -213,15 +243,15 @@ class Dashboard {
             0
         );
 
-        /* =====================================================
-           2. RESUMEN OPERATIVO DE OBRAS Y AGENDA
-        ===================================================== */
         const enEjecucionCount = this.presupuestos.filter(p => {
             const estadoNorm = String(p.estado || "").toLowerCase().trim();
             return ["aprobado", "en ejecucion", "en ejecución", "en curso", "enviado"].includes(estadoNorm);
         }).length;
 
-        const garantiasVigentesCount = this.presupuestos.filter(p => this._esFinalizado(p)).length;
+        const emitidasCount = this._leerGarantiasEmitidas().length;
+        const garantiasVigentesCount = emitidasCount > 0
+            ? emitidasCount
+            : this.presupuestos.filter(p => this._esFinalizado(p)).length;
 
         const obrasAgendadas = this._obtenerObrasAgendadasFrescas();
         const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
@@ -270,13 +300,18 @@ class Dashboard {
                         : garantiasPorVencer
                               .map(g => {
                                   const vencStr = g.fechaVencimiento.toLocaleDateString("es-AR");
-                                  const textoDias = g.diasRestantes === 0 ? "¡Vence hoy!" : `Vence en ${g.diasRestantes} día(s)`;
+                                  const textoDias =
+                                      g.diasRestantes < 0
+                                          ? `Venció hace ${Math.abs(g.diasRestantes)} día(s)`
+                                          : g.diasRestantes === 0
+                                          ? "¡Vence hoy!"
+                                          : `Vence en ${g.diasRestantes} día(s)`;
                                   return `
                                   <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; margin-bottom:6px; gap:10px;">
                                       <div>
-                                          <strong style="color:#92400e;">👤 ${g.cliente}</strong>
+                                          <strong style="color:#92400e;">👤 ${g.cliente} · Presupuesto N° ${g.orden}</strong>
                                           <span style="display:block; font-size:0.82rem; color:#78350f;">
-                                              ${g.garantia} · Orden ${g.orden} · Vence el ${vencStr}
+                                              ${g.garantia} · Vencimiento: ${vencStr}
                                           </span>
                                       </div>
                                       <span style="background:#d97706; color:white; padding:4px 10px; border-radius:12px; font-size:0.75rem; font-weight:bold; white-space:nowrap;">
