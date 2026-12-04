@@ -1,6 +1,6 @@
 /* ==========================================================
    ABSALON PRO - modules/estadisticas.js
-   Sprint 9.2: Desglose de Mano de Obra (Versión Definitiva)
+   Sprint 9.3: Mano de Obra (manoObraDetalle) y Descuento por Garantías
 ========================================================== */
 import { getAll } from "./storage.js";
 
@@ -28,9 +28,26 @@ class Estadisticas {
         await this.render();
     }
 
+    _claveGarantiaMes(mesStr = this.mesSeleccionado) {
+        return `absalon_garantias_costo_${mesStr}`;
+    }
+
+    _obtenerCostoGarantiasMes(mesStr = this.mesSeleccionado) {
+        const raw = localStorage.getItem(this._claveGarantiaMes(mesStr));
+        return this._parseMonto(raw || 0);
+    }
+
+    _guardarCostoGarantiasMes(monto, mesStr = this.mesSeleccionado) {
+        const limpio = Math.max(0, this._parseMonto(monto));
+        localStorage.setItem(this._claveGarantiaMes(mesStr), String(limpio));
+        return limpio;
+    }
+
     async render() {
         this.workspace = document.getElementById("workspace");
         if (!this.workspace) return;
+
+        const costoGarantiaInicial = this._obtenerCostoGarantiasMes(this.mesSeleccionado);
 
         this.workspace.innerHTML = `
             <div style="padding: 20px; font-family: sans-serif; background: #f8fafc; min-height: 100vh;">
@@ -60,12 +77,22 @@ class Estadisticas {
                 </div>
 
                 <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 25px; border-top: 4px solid #104E2E;">
-                    <h3 style="color: #104E2E; margin-top: 0; margin-bottom: 5px; font-size: 18px; display: flex; align-items: center; gap: 8px;">
-                        💰 Control Financiero (Distribución de Mano de Obra)
-                    </h3>
-                    <p style="color: #64748b; font-size: 13px; margin-bottom: 15px;">
-                        Calculado exclusivamente sobre la ganancia líquida de tu mano de obra de los trabajos finalizados del mes (<strong id="totalManoObraMes">$ 0,00</strong>).
-                    </p>
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 15px; margin-bottom: 15px;">
+                        <div>
+                            <h3 style="color: #104E2E; margin: 0 0 5px 0; font-size: 18px; display: flex; align-items: center; gap: 8px;">
+                                💰 Control Financiero (Distribución de Mano de Obra)
+                            </h3>
+                            <p style="color: #64748b; font-size: 13px; margin: 0;">
+                                Mano de obra bruta del mes: <strong id="totalManoObraBrutaMes">$ 0,00</strong> · Menos garantías: <strong id="totalGarantiasMes" style="color: #b91c1c;">$ 0,00</strong> · <strong>Ganancia neta a repartir: <strong id="totalManoObraMes" style="color: #104E2E;">$ 0,00</strong></strong>
+                            </p>
+                        </div>
+
+                        <div style="display: flex; align-items: center; gap: 8px; background: #fef2f2; border: 1px solid #fecaca; padding: 8px 12px; border-radius: 6px;">
+                            <label for="inputCostoGarantias" style="font-size: 12px; font-weight: bold; color: #991b1b; white-space: nowrap;">🛡️ Reposiciones / Garantías ($):</label>
+                            <input type="number" id="inputCostoGarantias" min="0" step="0.01" value="${costoGarantiaInicial}"
+                                style="width: 115px; padding: 5px 8px; border: 1px solid #fca5a5; border-radius: 4px; font-size: 13px; color: #7f1d1d; font-weight: bold;">
+                        </div>
+                    </div>
                     
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
                         <div style="background: #f8fafc; padding: 15px; border-radius: 6px; border: 1px dashed #cbd5e1;">
@@ -133,6 +160,18 @@ class Estadisticas {
         if (filtroMes) {
             filtroMes.onchange = (e) => {
                 this.mesSeleccionado = e.target.value;
+                const inputGar = document.getElementById("inputCostoGarantias");
+                if (inputGar) {
+                    inputGar.value = this._obtenerCostoGarantiasMes(this.mesSeleccionado);
+                }
+                this.procesarMetricasDelMes();
+            };
+        }
+
+        const inputGarantias = document.getElementById("inputCostoGarantias");
+        if (inputGarantias) {
+            inputGarantias.oninput = (e) => {
+                this._guardarCostoGarantiasMes(e.target.value, this.mesSeleccionado);
                 this.procesarMetricasDelMes();
             };
         }
@@ -165,77 +204,73 @@ class Estadisticas {
         return isNaN(num) ? 0 : num;
     }
 
+    // Extrae de forma segura la mano de obra de un presupuesto
     _obtenerManoObra(p) {
-        let subMo = 0;
-
-        // 1. Campos directos explícitos
-        const camposDirectos = [
-            p.subtotalManoObra, p.manoObraTotal, p.totalManoObra, 
-            p.manoDeObra, p.manoObra, p.moTotal, p.mo
-        ];
-        for (let c of camposDirectos) {
-            const val = this._parseMonto(c);
-            if (val > 0) {
-                subMo = val;
-                break;
-            }
-        }
-
-        // 2. Arreglo manoObraItems
-        if (subMo === 0 && Array.isArray(p.manoObraItems) && p.manoObraItems.length > 0) {
-            subMo = p.manoObraItems.reduce((acc, item) => {
-                const cant = Number(item.cantidad || item.cant || 1);
-                const precio = this._parseMonto(item.precio || item.precioUnitario || item.valor || item.monto || 0);
-                return acc + (cant * precio);
+        if (Array.isArray(p.manoObraDetalle) && p.manoObraDetalle.length > 0) {
+            return p.manoObraDetalle.reduce((acc, item) => {
+                const totalItem = this._parseMonto(item.total);
+                if (totalItem > 0) return acc + totalItem;
+                const cant = Number(item.cantidad || 1);
+                const prec = this._parseMonto(item.precio || 0);
+                return acc + (cant * prec);
             }, 0);
         }
 
-        // 3. Arreglo de ítems general (recorriendo ítems)
-        if (subMo === 0) {
-            const listaItems = p.items || p.filas || p.detalles || [];
-            if (Array.isArray(listaItems) && listaItems.length > 0) {
-                listaItems.forEach(item => {
-                    const cant = Number(item.cantidad || item.cant || 1);
-                    const valMoDirecto = this._parseMonto(item.manoDeObra ?? item.manoObra ?? item.mo);
-                    
-                    if (valMoDirecto > 0) {
-                        subMo += (cant * valMoDirecto);
-                    } else if (
-                        item.tipo === "manoDeObra" || 
-                        item.tipo === "mo" || 
-                        item.categoria === "manoDeObra" || 
-                        item.rubro === "manoDeObra"
-                    ) {
-                        const valItem = this._parseMonto(item.precio || item.precioUnitario || item.valor || item.subtotal || item.monto || item.total || 0);
-                        subMo += (cant * valItem);
-                    }
-                });
-            }
+        let subMo = 0;
+
+        // 1. Revisar arreglos alternativos de ítems desglosados
+        const listaItems = p.items || p.manoObraItems || p.filas || p.detalles;
+        
+        if (Array.isArray(listaItems) && listaItems.length > 0) {
+            listaItems.forEach(item => {
+                const cant = Number(item.cantidad || item.cant || 1);
+                
+                if (item.manoDeObra !== undefined || item.manoObra !== undefined || item.mo !== undefined) {
+                    const valMo = this._parseMonto(item.manoDeObra || item.manoObra || item.mo || 0);
+                    subMo += (cant * valMo);
+                } 
+                else if (
+                    item.tipo === "manoDeObra" || 
+                    item.tipo === "mo" || 
+                    item.categoria === "manoDeObra" || 
+                    item.rubro === "manoDeObra"
+                ) {
+                    const valItem = this._parseMonto(item.precio || item.precioUnitario || item.valor || item.subtotal || item.monto || item.total || 0);
+                    subMo += (cant * valItem);
+                }
+            });
         }
 
-        // 4. Si el presupuesto no separa mano de obra, restar materiales del total
+        // 2. Verificar propiedad directa en la raíz
         if (subMo === 0) {
-            const tot = this._parseMonto(p.totalGeneral || p.total || 0);
-            const mat = this._parseMonto(p.totalMateriales || p.subtotalMateriales || p.costoMateriales || p.materialesTotal || p.materiales || 0);
-            
-            if (tot > 0 && mat > 0 && tot > mat) {
-                subMo = tot - mat;
-            } else if (tot > 0) {
-                // Si el presupuesto está marcado como finalizado pero no desglosa materiales,
-                // se asume el total como mano de obra pura de servicio/contrata
-                subMo = tot;
+            if (p.manoDeObra !== undefined || p.manoObra !== undefined || p.totalManoObra !== undefined || p.moTotal !== undefined) {
+                subMo = this._parseMonto(p.manoDeObra || p.manoObra || p.totalManoObra || p.moTotal || 0);
+            } 
+            // 3. Respaldo: si hay arreglo de materiales, restar materiales al total neto/general
+            else if (Array.isArray(p.materiales) && p.materiales.length > 0) {
+                const totMat = p.materiales.reduce((acc, m) => acc + this._parseMonto(m.total || 0), 0);
+                const totDoc = this._parseMonto(p.totalGeneral || p.total || 0);
+                subMo = Math.max(0, totDoc - totMat);
+            }
+            else if (p.totalMateriales !== undefined || p.costoMateriales !== undefined || p.materialesTotal !== undefined) {
+                const tot = this._parseMonto(p.totalGeneral || p.total || 0);
+                const mat = this._parseMonto(p.totalMateriales || p.costoMateriales || p.materialesTotal || 0);
+                subMo = Math.max(0, tot - mat);
             }
         }
 
         return subMo;
     }
 
+    // Verifica si un presupuesto está computable como trabajo realizado/finalizado
     _esTrabajoFinalizado(p) {
         const est = String(p.estado || '').toLowerCase().trim();
-        const cod = String(p.codigo || p.numero || p.id || p.titulo || '').toLowerCase().trim();
+        const pref = String(p.prefijo || '').toLowerCase().trim();
+        const cod = String(p.numeroFormat || p.codigo || p.numero || p.id || p.titulo || '').toLowerCase().trim();
         
         const estadosValidos = ["finalizado", "completado", "terminado", "cobrado", "aprobado", "en curso", "activo"];
-        return estadosValidos.includes(est) || cod.startsWith("t-");
+        
+        return estadosValidos.includes(est) || pref === "t" || cod.startsWith("t-");
     }
 
     procesarMetricasDelMes() {
@@ -269,33 +304,47 @@ class Estadisticas {
         const totalPresupuestos = delMes.length;
         const finalizados = delMes.filter(p => this._esTrabajoFinalizado(p));
 
+        /* =====================================================
+           MÉTRICA 1: ACTIVIDAD MENSUAL COMPLETA
+        ===================================================== */
         const totalDineroCompleto = finalizados.reduce((s, p) => s + this._parseMonto(p.totalGeneral || p.total || 0), 0);
         const promedioCompleto = finalizados.length > 0 ? (totalDineroCompleto / finalizados.length) : 0;
         const tasaConversion = totalPresupuestos > 0 ? Math.round((finalizados.length / totalPresupuestos) * 100) : 0;
 
-        const totalManoObraTerminada = finalizados.reduce((suma, p) => suma + this._obtenerManoObra(p), 0);
+        /* =====================================================
+           MÉTRICA 2: MANO DE OBRA NETA MENOS GARANTÍAS
+        ===================================================== */
+        const totalManoObraBruta = finalizados.reduce((suma, p) => suma + this._obtenerManoObra(p), 0);
+        const costoGarantias = this._obtenerCostoGarantiasMes(this.mesSeleccionado);
+        const totalManoObraNeta = Math.max(0, totalManoObraBruta - costoGarantias);
 
-        const ahorro = totalManoObraTerminada * 0.10;
-        const inversion = totalManoObraTerminada * 0.12;
-        const necesidades = totalManoObraTerminada * 0.78;
+        const ahorro = totalManoObraNeta * 0.10;
+        const inversion = totalManoObraNeta * 0.12;
+        const necesidades = totalManoObraNeta * 0.78;
+
+        const fmtARS = (v) => v.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
 
         const elMontoCompleto = document.getElementById("statMontoCompleto");
         const elPromedio = document.getElementById("statPromedio");
         const elConversion = document.getElementById("statConversion");
 
-        if (elMontoCompleto) elMontoCompleto.innerText = totalDineroCompleto.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
-        if (elPromedio) elPromedio.innerText = promedioCompleto.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
+        if (elMontoCompleto) elMontoCompleto.innerText = fmtARS(totalDineroCompleto);
+        if (elPromedio) elPromedio.innerText = fmtARS(promedioCompleto);
         if (elConversion) elConversion.innerText = `${tasaConversion}% (${finalizados.length} de ${totalPresupuestos})`;
 
+        const elMoBruta = document.getElementById("totalManoObraBrutaMes");
+        const elGarantias = document.getElementById("totalGarantiasMes");
         const elTotalMo = document.getElementById("totalManoObraMes");
         const realNecesidades = document.getElementById("finNecesidades") || document.getElementById("finNeeds");
         const elInversion = document.getElementById("finInversion");
         const elAhorro = document.getElementById("finAhorro");
 
-        if (elTotalMo) elTotalMo.innerText = totalManoObraTerminada.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
-        if (realNecesidades) realNecesidades.innerText = necesidades.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
-        if (elInversion) elInversion.innerText = inversion.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
-        if (elAhorro) elAhorro.innerText = ahorro.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
+        if (elMoBruta) elMoBruta.innerText = fmtARS(totalManoObraBruta);
+        if (elGarantias) elGarantias.innerText = fmtARS(costoGarantias);
+        if (elTotalMo) elTotalMo.innerText = fmtARS(totalManoObraNeta);
+        if (realNecesidades) realNecesidades.innerText = fmtARS(necesidades);
+        if (elInversion) elInversion.innerText = fmtARS(inversion);
+        if (elAhorro) elAhorro.innerText = fmtARS(ahorro);
     }
 
     filtrarClientes(busqueda = "") {
