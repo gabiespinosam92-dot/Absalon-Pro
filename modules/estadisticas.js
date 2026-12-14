@@ -4,6 +4,9 @@
 ========================================================== */
 import { getAll } from "./storage.js";
 
+const CLAVE_RECIBOS_CLIENTES = "absalon_recibos_clientes";
+const CLAVE_PAGOS_OBREROS = "absalon_pagos_obreros";
+
 class Estadisticas {
     constructor() {
         this.presupuestos = [];
@@ -43,6 +46,39 @@ class Estadisticas {
         return limpio;
     }
 
+    _leerListaStorage(clave) {
+        try {
+            const raw = localStorage.getItem(clave);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (err) {
+            return [];
+        }
+    }
+
+    _perteneceAlMes(fechaStr, nAnoFiltro, nMesFiltro) {
+        if (!fechaStr) return false;
+
+        if (fechaStr.includes("/")) {
+            const parts = fechaStr.split("/");
+            if (parts.length === 3) {
+                const m = Number(parts[1]);
+                const a = Number(parts[2]);
+                return a === nAnoFiltro && m === nMesFiltro;
+            }
+        }
+
+        if (fechaStr.includes("-")) {
+            const parts = fechaStr.split("-");
+            if (parts.length >= 2) {
+                const a = Number(parts[0]);
+                const m = Number(parts[1]);
+                return a === nAnoFiltro && m === nMesFiltro;
+            }
+        }
+        return false;
+    }
+
     async render() {
         this.workspace = document.getElementById("workspace");
         if (!this.workspace) return;
@@ -80,10 +116,13 @@ class Estadisticas {
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 15px; margin-bottom: 15px;">
                         <div>
                             <h3 style="color: #104E2E; margin: 0 0 5px 0; font-size: 18px; display: flex; align-items: center; gap: 8px;">
-                                💰 Control Financiero (Distribución de Mano de Obra)
+                                💰 Control Financiero (Recibos Cobrados vs. Pagos a Obreros)
                             </h3>
-                            <p style="color: #64748b; font-size: 13px; margin: 0;">
-                                Mano de obra bruta del mes: <strong id="totalManoObraBrutaMes">$ 0,00</strong> · Menos garantías: <strong id="totalGarantiasMes" style="color: #b91c1c;">$ 0,00</strong> · <strong>Ganancia neta a repartir: <strong id="totalManoObraMes" style="color: #104E2E;">$ 0,00</strong></strong>
+                            <p style="color: #64748b; font-size: 13px; margin: 0; line-height: 1.6;">
+                                Recibos cobrados del mes: <strong id="totalManoObraBrutaMes" style="color: #15803d;">$ 0,00</strong>
+                                · Pagos a obreros: <strong id="totalPagosObrerosMes" style="color: #b91c1c;">$ 0,00</strong>
+                                · Garantías: <strong id="totalGarantiasMes" style="color: #b91c1c;">$ 0,00</strong>
+                                · <strong>Ganancia neta: <strong id="totalManoObraMes" style="color: #104E2E;">$ 0,00</strong></strong>
                             </p>
                         </div>
 
@@ -136,7 +175,7 @@ class Estadisticas {
                                     <span id="fichaCant" style="font-size: 18px; font-weight: bold; color: #334155;">0</span>
                                 </div>
                                 <div style="background: #f0fdf4; padding: 12px; border-radius: 6px; text-align: center;">
-                                    <span style="font-size: 12px; color: #166534; font-weight: bold; display: block;">MANO DE OBRA COBRADA</span>
+                                    <span style="font-size: 12px; color: #166534; font-weight: bold; display: block;">RECIBOS COBRADOS</span>
                                     <span id="fichaInvertido" style="font-size: 18px; font-weight: bold; color: #16a34a;">$ 0,00</span>
                                 </div>
                             </div>
@@ -204,65 +243,6 @@ class Estadisticas {
         return isNaN(num) ? 0 : num;
     }
 
-    // Extrae de forma segura la mano de obra de un presupuesto
-    _obtenerManoObra(p) {
-        if (Array.isArray(p.manoObraDetalle) && p.manoObraDetalle.length > 0) {
-            return p.manoObraDetalle.reduce((acc, item) => {
-                const totalItem = this._parseMonto(item.total);
-                if (totalItem > 0) return acc + totalItem;
-                const cant = Number(item.cantidad || 1);
-                const prec = this._parseMonto(item.precio || 0);
-                return acc + (cant * prec);
-            }, 0);
-        }
-
-        let subMo = 0;
-
-        // 1. Revisar arreglos alternativos de ítems desglosados
-        const listaItems = p.items || p.manoObraItems || p.filas || p.detalles;
-        
-        if (Array.isArray(listaItems) && listaItems.length > 0) {
-            listaItems.forEach(item => {
-                const cant = Number(item.cantidad || item.cant || 1);
-                
-                if (item.manoDeObra !== undefined || item.manoObra !== undefined || item.mo !== undefined) {
-                    const valMo = this._parseMonto(item.manoDeObra || item.manoObra || item.mo || 0);
-                    subMo += (cant * valMo);
-                } 
-                else if (
-                    item.tipo === "manoDeObra" || 
-                    item.tipo === "mo" || 
-                    item.categoria === "manoDeObra" || 
-                    item.rubro === "manoDeObra"
-                ) {
-                    const valItem = this._parseMonto(item.precio || item.precioUnitario || item.valor || item.subtotal || item.monto || item.total || 0);
-                    subMo += (cant * valItem);
-                }
-            });
-        }
-
-        // 2. Verificar propiedad directa en la raíz
-        if (subMo === 0) {
-            if (p.manoDeObra !== undefined || p.manoObra !== undefined || p.totalManoObra !== undefined || p.moTotal !== undefined) {
-                subMo = this._parseMonto(p.manoDeObra || p.manoObra || p.totalManoObra || p.moTotal || 0);
-            } 
-            // 3. Respaldo: si hay arreglo de materiales, restar materiales al total neto/general
-            else if (Array.isArray(p.materiales) && p.materiales.length > 0) {
-                const totMat = p.materiales.reduce((acc, m) => acc + this._parseMonto(m.total || 0), 0);
-                const totDoc = this._parseMonto(p.totalGeneral || p.total || 0);
-                subMo = Math.max(0, totDoc - totMat);
-            }
-            else if (p.totalMateriales !== undefined || p.costoMateriales !== undefined || p.materialesTotal !== undefined) {
-                const tot = this._parseMonto(p.totalGeneral || p.total || 0);
-                const mat = this._parseMonto(p.totalMateriales || p.costoMateriales || p.materialesTotal || 0);
-                subMo = Math.max(0, tot - mat);
-            }
-        }
-
-        return subMo;
-    }
-
-    // Verifica si un presupuesto está computable como trabajo realizado/finalizado
     _esTrabajoFinalizado(p) {
         const est = String(p.estado || '').toLowerCase().trim();
         const pref = String(p.prefijo || '').toLowerCase().trim();
@@ -278,28 +258,7 @@ class Estadisticas {
         const nAnoFiltro = Number(anoFiltro);
         const nMesFiltro = Number(mesFiltro);
 
-        const delMes = this.presupuestos.filter(p => {
-            if (!p.fecha) return false;
-            
-            if (p.fecha.includes("/")) {
-                const parts = p.fecha.split("/");
-                if (parts.length === 3) {
-                    const m = Number(parts[1]);
-                    const a = Number(parts[2]);
-                    return a === nAnoFiltro && m === nMesFiltro;
-                }
-            }
-            
-            if (p.fecha.includes("-")) {
-                const parts = p.fecha.split("-");
-                if (parts.length >= 2) {
-                    const a = Number(parts[0]);
-                    const m = Number(parts[1]);
-                    return a === nAnoFiltro && m === nMesFiltro;
-                }
-            }
-            return false;
-        });
+        const delMes = this.presupuestos.filter(p => this._perteneceAlMes(p.fecha, nAnoFiltro, nMesFiltro));
 
         const totalPresupuestos = delMes.length;
         const finalizados = delMes.filter(p => this._esTrabajoFinalizado(p));
@@ -312,15 +271,24 @@ class Estadisticas {
         const tasaConversion = totalPresupuestos > 0 ? Math.round((finalizados.length / totalPresupuestos) * 100) : 0;
 
         /* =====================================================
-           MÉTRICA 2: MANO DE OBRA NETA MENOS GARANTÍAS
+           MÉTRICA 2: GANANCIA POR RECIBOS MENOS OBREROS Y GARANTÍAS
         ===================================================== */
-        const totalManoObraBruta = finalizados.reduce((suma, p) => suma + this._obtenerManoObra(p), 0);
-        const costoGarantias = this._obtenerCostoGarantiasMes(this.mesSeleccionado);
-        const totalManoObraNeta = Math.max(0, totalManoObraBruta - costoGarantias);
+        const recibosClientesMes = this._leerListaStorage(CLAVE_RECIBOS_CLIENTES).filter(r =>
+            this._perteneceAlMes(r.fecha || r.fechaISO, nAnoFiltro, nMesFiltro)
+        );
+        const pagosObrerosMes = this._leerListaStorage(CLAVE_PAGOS_OBREROS).filter(o =>
+            this._perteneceAlMes(o.fecha || o.fechaISO, nAnoFiltro, nMesFiltro)
+        );
 
-        const ahorro = totalManoObraNeta * 0.10;
-        const inversion = totalManoObraNeta * 0.12;
-        const necesidades = totalManoObraNeta * 0.78;
+        const totalRecibosCobrados = recibosClientesMes.reduce((s, r) => s + this._parseMonto(r.monto), 0);
+        const totalPagosObreros = pagosObrerosMes.reduce((s, o) => s + this._parseMonto(o.monto), 0);
+        const costoGarantias = this._obtenerCostoGarantiasMes(this.mesSeleccionado);
+
+        const gananciaNeta = Math.max(0, totalRecibosCobrados - totalPagosObreros - costoGarantias);
+
+        const ahorro = gananciaNeta * 0.10;
+        const inversion = gananciaNeta * 0.12;
+        const necesidades = gananciaNeta * 0.78;
 
         const fmtARS = (v) => v.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
 
@@ -333,15 +301,17 @@ class Estadisticas {
         if (elConversion) elConversion.innerText = `${tasaConversion}% (${finalizados.length} de ${totalPresupuestos})`;
 
         const elMoBruta = document.getElementById("totalManoObraBrutaMes");
+        const elPagosObreros = document.getElementById("totalPagosObrerosMes");
         const elGarantias = document.getElementById("totalGarantiasMes");
         const elTotalMo = document.getElementById("totalManoObraMes");
         const realNecesidades = document.getElementById("finNecesidades") || document.getElementById("finNeeds");
         const elInversion = document.getElementById("finInversion");
         const elAhorro = document.getElementById("finAhorro");
 
-        if (elMoBruta) elMoBruta.innerText = fmtARS(totalManoObraBruta);
+        if (elMoBruta) elMoBruta.innerText = fmtARS(totalRecibosCobrados);
+        if (elPagosObreros) elPagosObreros.innerText = fmtARS(totalPagosObreros);
         if (elGarantias) elGarantias.innerText = fmtARS(costoGarantias);
-        if (elTotalMo) elTotalMo.innerText = fmtARS(totalManoObraNeta);
+        if (elTotalMo) elTotalMo.innerText = fmtARS(gananciaNeta);
         if (realNecesidades) realNecesidades.innerText = fmtARS(necesidades);
         if (elInversion) elInversion.innerText = fmtARS(inversion);
         if (elAhorro) elAhorro.innerText = fmtARS(ahorro);
@@ -386,9 +356,12 @@ class Estadisticas {
             return cliId === String(cliente.id) || cliId === String(cliente.nombre);
         });
 
-        const totalManoObraCliente = pCliente
-            .filter(p => this._esTrabajoFinalizado(p))
-            .reduce((s, p) => s + this._obtenerManoObra(p), 0);
+        const recibosCliente = this._leerListaStorage(CLAVE_RECIBOS_CLIENTES).filter(r => {
+            const nombreRec = String(r.clienteNombre || "").trim().toLowerCase();
+            return nombreRec === String(cliente.nombre || "").trim().toLowerCase();
+        });
+
+        const totalCobradoCliente = recibosCliente.reduce((s, r) => s + this._parseMonto(r.monto), 0);
 
         let ult = "S/D";
         if (pCliente.length > 0) {
@@ -404,7 +377,7 @@ class Estadisticas {
 
         if (elNombre) elNombre.innerText = `👤 ${cliente.nombre}`;
         if (elCant) elCant.innerText = pCliente.length;
-        if (elInvertido) elInvertido.innerText = totalManoObraCliente.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
+        if (elInvertido) elInvertido.innerText = totalCobradoCliente.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
         if (elUltimaFecha) elUltimaFecha.innerText = ult;
         
         if (elContacto) {
