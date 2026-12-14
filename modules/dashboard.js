@@ -6,6 +6,8 @@
 import { getAll } from "./storage.js";
 
 const CLAVE_GARANTIAS_EMITIDAS = "absalon_garantias_emitidas";
+const CLAVE_RECIBOS_CLIENTES = "absalon_recibos_clientes";
+const CLAVE_PAGOS_OBREROS = "absalon_pagos_obreros";
 
 class Dashboard {
     constructor() {
@@ -69,39 +71,47 @@ class Dashboard {
         return dt.getFullYear() === hoy.getFullYear() && dt.getMonth() === hoy.getMonth();
     }
 
+    _leerListaStorage(clave) {
+        try {
+            const raw = localStorage.getItem(clave);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (err) {
+            return [];
+        }
+    }
+
+    _obtenerCostoGarantiasMesActual(hoy = new Date()) {
+        const mm = String(hoy.getMonth() + 1).padStart(2, "0");
+        const claveMes = `absalon_garantias_costo_${hoy.getFullYear()}-${mm}`;
+        return Math.max(0, this._parseMonto(localStorage.getItem(claveMes) || 0));
+    }
+
+    _calcularCajaNetaMes(hoy = new Date()) {
+        const recibosMes = this._leerListaStorage(CLAVE_RECIBOS_CLIENTES).filter(r =>
+            this._esDelMesActual(r.fecha || r.fechaISO, hoy)
+        );
+        const pagosObrerosMes = this._leerListaStorage(CLAVE_PAGOS_OBREROS).filter(o =>
+            this._esDelMesActual(o.fecha || o.fechaISO, hoy)
+        );
+
+        const totalCobrado = recibosMes.reduce((s, r) => s + this._parseMonto(r.monto), 0);
+        const totalObreros = pagosObrerosMes.reduce((s, o) => s + this._parseMonto(o.monto), 0);
+        const totalGarantias = this._obtenerCostoGarantiasMesActual(hoy);
+
+        return {
+            totalCobrado,
+            totalObreros,
+            totalGarantias,
+            cajaNeta: Math.max(0, totalCobrado - totalObreros - totalGarantias)
+        };
+    }
+
     _esFinalizado(p) {
         const est = String(p.estado || "").toLowerCase().trim();
         const pref = String(p.prefijo || "").toLowerCase().trim();
         const num = String(p.numeroFormat || p.numero || "").toLowerCase().trim();
         return ["finalizado", "terminado", "completado", "cobrado"].includes(est) || pref === "t" || num.startsWith("t-");
-    }
-
-    _obtenerManoObraPresupuesto(p) {
-        if (Array.isArray(p.manoObraDetalle) && p.manoObraDetalle.length > 0) {
-            return p.manoObraDetalle.reduce((sum, item) => {
-                const tot = this._parseMonto(item.total);
-                if (tot > 0) return sum + tot;
-                const cant = Number(item.cantidad || 1);
-                const prec = this._parseMonto(item.precio || item.valor || 0);
-                return sum + cant * prec;
-            }, 0);
-        }
-
-        if (Array.isArray(p.manoObraItems) && p.manoObraItems.length > 0) {
-            return p.manoObraItems.reduce((sum, item) => {
-                const cant = Number(item.cantidad || 1);
-                const prec = this._parseMonto(item.precio || item.valor || 0);
-                return sum + cant * prec;
-            }, 0);
-        }
-
-        if (Array.isArray(p.materiales) && p.materiales.length > 0) {
-            const totMat = p.materiales.reduce((sum, m) => sum + this._parseMonto(m.total || 0), 0);
-            const totDoc = this._parseMonto(p.totalGeneral || p.total || 0);
-            return Math.max(0, totDoc - totMat);
-        }
-
-        return this._parseMonto(p.manoDeObra || p.manoObra || 0);
     }
 
     _obtenerNombreCliente(clienteRef) {
@@ -158,7 +168,6 @@ class Dashboard {
         const diasAviso = 15;
         const alertas = [];
 
-        // 1. Priorizar garantías generadas y guardadas automáticamente (desde Historial o Garantías)
         const emitidas = this._leerGarantiasEmitidas();
         emitidas.forEach(item => {
             const fechaVenc = this._parseFechaLocal(item.vencimiento || item.fechaVencimiento);
@@ -177,7 +186,6 @@ class Dashboard {
             }
         });
 
-        // 2. Respaldo desde presupuestos finalizados si no estaban ya en emitidas
         const finalizados = this.presupuestos.filter(p => this._esFinalizado(p));
         finalizados.forEach(p => {
             const ordenStr = String(p.numeroFormat || p.numero || p.id || "");
@@ -234,14 +242,7 @@ class Dashboard {
         const hoy = new Date();
         const totalClientes = this.clientes.length;
 
-        const finalizadosMes = this.presupuestos.filter(
-            p => this._esFinalizado(p) && this._esDelMesActual(p.fecha, hoy)
-        );
-
-        const totalTerminadosManoObra = finalizadosMes.reduce(
-            (suma, p) => suma + this._obtenerManoObraPresupuesto(p),
-            0
-        );
+        const { cajaNeta, totalCobrado, totalObreros } = this._calcularCajaNetaMes(hoy);
 
         const enEjecucionCount = this.presupuestos.filter(p => {
             const estadoNorm = String(p.estado || "").toLowerCase().trim();
@@ -279,8 +280,11 @@ class Dashboard {
                 <span style="font-size:1.8rem; font-weight:bold; color:var(--text);">${totalClientes}</span>
             </div>
             <div class="dashboard-card" style="border-left:4px solid #104E2E;">
-                <h3>💰 Caja del Mes (Mano de Obra)</h3>
-                <span style="font-size:1.5rem; font-weight:bold; color:var(--text);">$ ${totalTerminadosManoObra.toLocaleString("es-AR", { maximumFractionDigits: 0 })}</span>
+                <h3>💰 Caja Neta del Mes</h3>
+                <span style="font-size:1.5rem; font-weight:bold; color:var(--text);">$ ${cajaNeta.toLocaleString("es-AR", { maximumFractionDigits: 0 })}</span>
+                <small style="display:block; margin-top:4px; font-size:0.75rem; color:var(--text-muted);">
+                    Cobros: $ ${totalCobrado.toLocaleString("es-AR", { maximumFractionDigits: 0 })} · Obreros: -$ ${totalObreros.toLocaleString("es-AR", { maximumFractionDigits: 0 })}
+                </small>
             </div>
         </div>
 
