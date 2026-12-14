@@ -5,6 +5,42 @@
 
 import { getAll, save, update, getNextNumero, getById } from "./storage.js";
 
+const CLAVE_PAGOS_OBREROS = "absalon_pagos_obreros";
+
+const fechaArgAISO = (fechaStr = "") => {
+    const limp = String(fechaStr || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(limp)) return limp;
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(limp)) {
+        const [d, m, a] = limp.split("/");
+        return `${a}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+    return new Date().toISOString().split("T")[0];
+};
+
+const guardarPagoObreroEnBanco = (pago) => {
+    try {
+        const raw = localStorage.getItem(CLAVE_PAGOS_OBREROS);
+        const lista = raw ? JSON.parse(raw) : [];
+        const arr = Array.isArray(lista) ? lista : [];
+        arr.unshift({
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            tipo: "pago_obrero",
+            numero: pago.numero || "S/N",
+            fecha: pago.fecha || new Date().toLocaleDateString("es-AR"),
+            fechaISO: fechaArgAISO(pago.fecha),
+            obreroNombre: pago.obreroNombre || "Obrero",
+            clienteNombre: pago.obreroNombre || "Obrero",
+            clienteNumDoc: pago.docObrero || "",
+            monto: Math.max(0, Number(pago.monto || 0)),
+            medioPago: pago.medioPago || "Efectivo",
+            aclaracion: pago.aclaracion || ""
+        });
+        localStorage.setItem(CLAVE_PAGOS_OBREROS, JSON.stringify(arr));
+    } catch (err) {
+        console.error("Error guardando pago a obrero:", err);
+    }
+};
+
 const parsearFechaPartes = (fechaStr = "") => {
     const limpio = String(fechaStr || "").trim();
     const hoy = new Date();
@@ -628,11 +664,22 @@ export const presupuestos = {
             const monto = Number(document.getElementById("obrMonto").value || 0);
             const medio = document.getElementById("obrMedio").value;
             const detalle = document.getElementById("obrAclaracion").value.trim();
+            const numeroRecibo = `OBR-${codigoRef}`;
+
+            guardarPagoObreroEnBanco({
+                numero: numeroRecibo,
+                fecha: fechaEmision,
+                obreroNombre: nombreObrero,
+                docObrero,
+                monto,
+                medioPago: medio,
+                aclaracion: detalle
+            });
 
             const { exportarPresupuestoPDF } = await import("./pdf.js");
             await exportarPresupuestoPDF({
                 esRecibo: true,
-                numero: `OBR-${codigoRef}`,
+                numero: numeroRecibo,
                 fecha: fechaEmision,
                 clienteNombre: nombreObrero,
                 clienteDireccion: "",
