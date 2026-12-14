@@ -4,6 +4,9 @@
 import { getAll } from "./storage.js";
 import { exportarPresupuestoPDF, exportarGarantiaPDF, exportarReciboPDF } from "./pdf.js";
 
+const CLAVE_RECIBOS_CLIENTES = "absalon_recibos_clientes";
+const CLAVE_PAGOS_OBREROS = "absalon_pagos_obreros";
+
 const formatearNumeroDocumento = (valor, fallback = "") => {
     const texto = String(valor || "").trim();
     if (!texto) return fallback;
@@ -31,6 +34,56 @@ class Historial {
         const hoy = new Date();
         const mm = String(hoy.getMonth() + 1).padStart(2, '0');
         this.mesSeleccionado = `${hoy.getFullYear()}-${mm}`;
+        this.filtroTipoRecibo = "todos";
+    }
+
+    _leerListaStorage(clave) {
+        try {
+            const raw = localStorage.getItem(clave);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (err) {
+            console.error(`Error leyendo ${clave}:`, err);
+            return [];
+        }
+    }
+
+    _guardarListaStorage(clave, lista) {
+        try {
+            localStorage.setItem(clave, JSON.stringify(lista));
+        } catch (err) {
+            console.error(`Error guardando ${clave}:`, err);
+        }
+    }
+
+    _fechaArgAISO(fechaStr = "") {
+        const limp = String(fechaStr || "").trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(limp)) return limp;
+        if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(limp)) {
+            const [d, m, a] = limp.split("/");
+            return `${a}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        }
+        return new Date().toISOString().split("T")[0];
+    }
+
+    registrarReciboCliente(recibo) {
+        const lista = this._leerListaStorage(CLAVE_RECIBOS_CLIENTES);
+        lista.unshift({
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            tipo: "cobro_cliente",
+            numero: recibo.numero || "S/N",
+            fecha: recibo.fecha || new Date().toLocaleDateString("es-AR"),
+            fechaISO: this._fechaArgAISO(recibo.fecha),
+            clienteNombre: recibo.clienteNombre || "Cliente",
+            clienteDireccion: recibo.clienteDireccion || "",
+            clienteTelefono: recibo.clienteTelefono || "",
+            clienteTipoDoc: recibo.clienteTipoDoc || "CUIL/CUIT",
+            clienteNumDoc: recibo.clienteNumDoc || "",
+            monto: Math.max(0, this._parseMonto(recibo.montoRecibido || 0)),
+            medioPago: recibo.medioPago || "Efectivo",
+            aclaracion: recibo.aclaracion || ""
+        });
+        this._guardarListaStorage(CLAVE_RECIBOS_CLIENTES, lista);
     }
 
     async load() {
@@ -240,7 +293,7 @@ class Historial {
 
         document.getElementById("btnCancelarRecibo").onclick = () => modal.remove();
         document.getElementById("btnConfirmarRecibo").onclick = async () => {
-            await exportarReciboPDF({
+            const payloadRecibo = {
                 numero: base.numero,
                 fecha: document.getElementById("recFecha").value.trim(),
                 clienteNombre: base.clienteNombre,
@@ -252,8 +305,12 @@ class Historial {
                 medioPago: document.getElementById("recMedio").value,
                 aclaracion: document.getElementById("recAclaracion").value.trim(),
                 logo: "./logo_083121.png"
-            });
+            };
+
+            this.registrarReciboCliente(payloadRecibo);
+            await exportarReciboPDF(payloadRecibo);
             modal.remove();
+            this.renderBancoRecibos();
         };
     }
 
@@ -300,7 +357,7 @@ class Historial {
                         style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; box-sizing: border-box;">
                 </div>
 
-                <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+                <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 25px;">
                     <h3 style="color: #334155; margin-top: 0; margin-bottom: 12px; font-size: 16px;">📋 Listado de Registros</h3>
                     <div style="overflow-x: auto;">
                         <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
@@ -314,6 +371,52 @@ class Historial {
                                 </tr>
                             </thead>
                             <tbody id="tbodyHistorialFiltrado"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); border-top: 4px solid #1d4ed8; margin-bottom: 80px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px;">
+                        <div>
+                            <h3 style="color: #1e3a8a; margin: 0 0 4px 0; font-size: 17px;">🗂️ Banco de Recibos (Cobros y Pagos a Obreros)</h3>
+                            <p style="color: #64748b; font-size: 12.5px; margin: 0;">Registro histórico para llevar tus cuentas y consultar comprobantes a futuro.</p>
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <button class="btn-filtro-recibo" data-tipo="todos" style="padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; background: #1e293b; color: white;">Todos</button>
+                            <button class="btn-filtro-recibo" data-tipo="cobro_cliente" style="padding: 6px 12px; border: 1px solid #bbf7d0; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; background: #f0fdf4; color: #166534;">💰 Cobros (+)</button>
+                            <button class="btn-filtro-recibo" data-tipo="pago_obrero" style="padding: 6px 12px; border: 1px solid #fecaca; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; background: #fef2f2; color: #991b1b;">👷 Obreros (-)</button>
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 15px;">
+                        <div style="background: #f0fdf4; border-left: 4px solid #16a34a; padding: 10px 14px; border-radius: 6px;">
+                            <span style="font-size: 11px; font-weight: bold; color: #166534; display: block;">RECIBOS COBRADOS (MES)</span>
+                            <strong id="bancoTotalCobros" style="font-size: 16px; color: #15803d;">$ 0,00</strong>
+                        </div>
+                        <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 10px 14px; border-radius: 6px;">
+                            <span style="font-size: 11px; font-weight: bold; color: #991b1b; display: block;">PAGOS A OBREROS (MES)</span>
+                            <strong id="bancoTotalObreros" style="font-size: 16px; color: #b91c1c;">$ 0,00</strong>
+                        </div>
+                        <div style="background: #eff6ff; border-left: 4px solid #1d4ed8; padding: 10px 14px; border-radius: 6px;">
+                            <span style="font-size: 11px; font-weight: bold; color: #1e40af; display: block;">BALANCE DE RECIBOS (MES)</span>
+                            <strong id="bancoBalanceMes" style="font-size: 16px; color: #1d4ed8;">$ 0,00</strong>
+                        </div>
+                    </div>
+
+                    <div style="overflow-x: auto;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13.5px;">
+                            <thead>
+                                <tr style="background: #f1f5f9; color: #475569; font-weight: bold; border-bottom: 2px solid #e2e8f0;">
+                                    <td style="padding: 10px;">Fecha</td>
+                                    <td style="padding: 10px;">Tipo</td>
+                                    <td style="padding: 10px;">Referencia</td>
+                                    <td style="padding: 10px;">Cliente / Obrero</td>
+                                    <td style="padding: 10px;">Medio</td>
+                                    <td style="padding: 10px;">Monto</td>
+                                    <td style="padding: 10px; text-align: center;">Acciones</td>
+                                </tr>
+                            </thead>
+                            <tbody id="tbodyBancoRecibos"></tbody>
                         </table>
                     </div>
                 </div>
@@ -335,6 +438,13 @@ class Historial {
             };
         }
 
+        document.querySelectorAll(".btn-filtro-recibo").forEach(btn => {
+            btn.onclick = () => {
+                this.filtroTipoRecibo = btn.getAttribute("data-tipo") || "todos";
+                this.renderBancoRecibos();
+            };
+        });
+
         this.procesarYRenderizar();
     }
 
@@ -355,6 +465,136 @@ class Historial {
         return isNaN(num) ? 0 : num;
     }
 
+    _perteneceAlMesSeleccionado(fechaStr) {
+        if (!fechaStr) return false;
+        const [anoFiltro, mesFiltro] = this.mesSeleccionado.split("-");
+        if (fechaStr.includes("/")) {
+            const parts = fechaStr.split("/");
+            if (parts.length === 3) {
+                return String(parts[2]).trim() === anoFiltro && String(parts[1]).padStart(2, "0") === mesFiltro;
+            }
+        }
+        return String(fechaStr).startsWith(this.mesSeleccionado);
+    }
+
+    renderBancoRecibos() {
+        const tbody = document.getElementById("tbodyBancoRecibos");
+        if (!tbody) return;
+
+        const buscadorEl = document.getElementById("buscadorHistorial");
+        const busqueda = buscadorEl ? buscadorEl.value.toLowerCase().trim() : "";
+        const fmt = (v) => v.toLocaleString("es-AR", { style: "currency", currency: "ARS", minimumFractionDigits: 2 });
+
+        const cobros = this._leerListaStorage(CLAVE_RECIBOS_CLIENTES).map(r => ({ ...r, tipo: "cobro_cliente" }));
+        const pagosObreros = this._leerListaStorage(CLAVE_PAGOS_OBREROS).map(p => ({ ...p, tipo: "pago_obrero" }));
+
+        const todosDelMes = [...cobros, ...pagosObreros].filter(item =>
+            this._perteneceAlMesSeleccionado(item.fecha || item.fechaISO)
+        );
+
+        const totalCobrosMes = todosDelMes
+            .filter(i => i.tipo === "cobro_cliente")
+            .reduce((s, i) => s + this._parseMonto(i.monto), 0);
+
+        const totalObrerosMes = todosDelMes
+            .filter(i => i.tipo === "pago_obrero")
+            .reduce((s, i) => s + this._parseMonto(i.monto), 0);
+
+        const balanceMes = totalCobrosMes - totalObrerosMes;
+
+        const elCobros = document.getElementById("bancoTotalCobros");
+        const elObreros = document.getElementById("bancoTotalObreros");
+        const elBalance = document.getElementById("bancoBalanceMes");
+
+        if (elCobros) elCobros.innerText = fmt(totalCobrosMes);
+        if (elObreros) elObreros.innerText = fmt(totalObrerosMes);
+        if (elBalance) elBalance.innerText = fmt(balanceMes);
+
+        const filtrados = todosDelMes
+            .filter(i => this.filtroTipoRecibo === "todos" || i.tipo === this.filtroTipoRecibo)
+            .filter(i => {
+                if (!busqueda) return true;
+                const nombre = String(i.clienteNombre || i.obreroNombre || "").toLowerCase();
+                const ref = String(i.numero || "").toLowerCase();
+                const acl = String(i.aclaracion || "").toLowerCase();
+                return nombre.includes(busqueda) || ref.includes(busqueda) || acl.includes(busqueda);
+            })
+            .sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+
+        tbody.innerHTML = "";
+        if (filtrados.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" style="padding: 15px; text-align: center; color: #94a3b8;">No hay recibos registrados para este mes/filtro.</td></tr>`;
+            return;
+        }
+
+        filtrados.forEach(item => {
+            const esCobro = item.tipo === "cobro_cliente";
+            const nombrePersona = esCobro ? (item.clienteNombre || "Cliente") : (item.obreroNombre || item.clienteNombre || "Obrero");
+            const montoNum = this._parseMonto(item.monto);
+
+            const fila = document.createElement("tr");
+            fila.style.borderBottom = "1px solid #e2e8f0";
+            fila.innerHTML = `
+                <td style="padding: 10px; color: #475569;">${this._formatearFechaArg(item.fecha || item.fechaISO)}</td>
+                <td style="padding: 10px;">
+                    <span style="background: ${esCobro ? "#dcfce7" : "#fee2e2"}; color: ${esCobro ? "#166534" : "#991b1b"}; padding: 3px 8px; border-radius: 4px; font-size: 11.5px; font-weight: bold;">
+                        ${esCobro ? "💰 Cobro" : "👷 Obrero"}
+                    </span>
+                </td>
+                <td style="padding: 10px; font-family: monospace; font-weight: bold; color: #334155;">${item.numero || "S/N"}</td>
+                <td style="padding: 10px; font-weight: bold; color: #0f172a;">
+                    ${nombrePersona}
+                    ${item.aclaracion ? `<div style="font-size: 11.5px; font-weight: normal; color: #64748b;">${item.aclaracion}</div>` : ""}
+                </td>
+                <td style="padding: 10px; color: #475569;">${item.medioPago || "-"}</td>
+                <td style="padding: 10px; font-weight: bold; color: ${esCobro ? "#15803d" : "#b91c1c"};">
+                    ${esCobro ? "+" : "-"} ${fmt(montoNum)}
+                </td>
+                <td style="padding: 10px; text-align: center; white-space: nowrap;">
+                    <button class="btn-reimprimir-recibo" data-id="${item.id}" data-tipo="${item.tipo}" style="background: #1d4ed8; color: white; border: none; padding: 5px 8px; border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: bold; margin-right: 4px;">📄 PDF</button>
+                    <button class="btn-borrar-recibo" data-id="${item.id}" data-tipo="${item.tipo}" style="background: #ef4444; color: white; border: none; padding: 5px 8px; border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: bold;">🗑️</button>
+                </td>
+            `;
+            tbody.appendChild(fila);
+        });
+
+        document.querySelectorAll(".btn-reimprimir-recibo").forEach(btn => {
+            btn.onclick = async (e) => {
+                const id = e.currentTarget.getAttribute("data-id");
+                const tipo = e.currentTarget.getAttribute("data-tipo");
+                const clave = tipo === "cobro_cliente" ? CLAVE_RECIBOS_CLIENTES : CLAVE_PAGOS_OBREROS;
+                const rec = this._leerListaStorage(clave).find(r => String(r.id) === String(id));
+                if (!rec) return;
+
+                await exportarReciboPDF({
+                    numero: rec.numero,
+                    fecha: rec.fecha,
+                    clienteNombre: rec.clienteNombre || rec.obreroNombre || "",
+                    clienteDireccion: rec.clienteDireccion || "",
+                    clienteTelefono: rec.clienteTelefono || "",
+                    clienteTipoDoc: rec.clienteTipoDoc || "DNI/CUIL",
+                    clienteNumDoc: rec.clienteNumDoc || "",
+                    montoRecibido: this._parseMonto(rec.monto),
+                    medioPago: rec.medioPago || "",
+                    aclaracion: rec.aclaracion || "",
+                    logo: "./logo_083121.png"
+                });
+            };
+        });
+
+        document.querySelectorAll(".btn-borrar-recibo").forEach(btn => {
+            btn.onclick = (e) => {
+                const id = e.currentTarget.getAttribute("data-id");
+                const tipo = e.currentTarget.getAttribute("data-tipo");
+                if (!confirm("¿Eliminar este recibo del banco de datos?")) return;
+                const clave = tipo === "cobro_cliente" ? CLAVE_RECIBOS_CLIENTES : CLAVE_PAGOS_OBREROS;
+                const nueva = this._leerListaStorage(clave).filter(r => String(r.id) !== String(id));
+                this._guardarListaStorage(clave, nueva);
+                this.renderBancoRecibos();
+            };
+        });
+    }
+
     procesarYRenderizar() {
         const buscadorEl = document.getElementById("buscadorHistorial");
         const busqueda = buscadorEl ? buscadorEl.value.toLowerCase().trim() : "";
@@ -366,16 +606,7 @@ class Historial {
         if (!tbody) return;
         tbody.innerHTML = "";
 
-        const [anoFiltro, mesFiltro] = this.mesSeleccionado.split("-");
-
-        const presupuestosDelMes = this.presupuestos.filter(p => {
-            if (!p.fecha) return false;
-            if (p.fecha.includes("/")) {
-                const [d, m, a] = p.fecha.split("/");
-                return a === anoFiltro && m === mesFiltro;
-            }
-            return p.fecha.startsWith(this.mesSeleccionado);
-        });
+        const presupuestosDelMes = this.presupuestos.filter(p => this._perteneceAlMesSeleccionado(p.fecha));
 
         presupuestosDelMes.forEach(p => {
             const est = String(p.estado || '').toLowerCase().trim();
@@ -414,6 +645,7 @@ class Historial {
 
         if (filtrados.length === 0) {
             tbody.innerHTML = `<tr><td colspan="5" style="padding: 15px; text-align: center; color: #94a3b8;">No hay registros para este mes.</td></tr>`;
+            this.renderBancoRecibos();
             return;
         }
 
@@ -448,6 +680,7 @@ class Historial {
         });
 
         this.asignarEventosBotones();
+        this.renderBancoRecibos();
     }
 
     asignarEventosBotones() {
