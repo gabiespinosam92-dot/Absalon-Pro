@@ -34,7 +34,8 @@ class Historial {
         const hoy = new Date();
         const mm = String(hoy.getMonth() + 1).padStart(2, '0');
         this.mesSeleccionado = `${hoy.getFullYear()}-${mm}`;
-        this.filtroTipoRecibo = "todos";
+        this.pestanaPrincipal = "presupuestos"; // "presupuestos" | "recibos"
+        this.subPestanaRecibos = "clientes"; // "clientes" | "obreros"
     }
 
     _leerListaStorage(clave) {
@@ -310,7 +311,66 @@ class Historial {
             this.registrarReciboCliente(payloadRecibo);
             await exportarReciboPDF(payloadRecibo);
             modal.remove();
-            this.renderBancoRecibos();
+            if (this.pestanaPrincipal === "recibos") {
+                this.renderSeccionRecibos();
+            }
+        };
+    }
+
+    verDetalleRecibo(rec, esObrero = false) {
+        const fmt = (v) => this._parseMonto(v).toLocaleString("es-AR", { style: "currency", currency: "ARS", minimumFractionDigits: 2 });
+        const persona = esObrero ? (rec.obreroNombre || rec.clienteNombre || "Obrero") : (rec.clienteNombre || "Cliente");
+
+        const modal = document.createElement("div");
+        modal.id = "modalVerRecibo";
+        Object.assign(modal.style, {
+            position: "fixed",
+            top: "0",
+            left: "0",
+            width: "100vw",
+            height: "100vh",
+            backgroundColor: "rgba(0,0,0,0.5)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            zIndex: "99999"
+        });
+
+        modal.innerHTML = `
+            <div style="background:white; padding:22px; border-radius:8px; width:430px; max-width:92%; font-family:sans-serif; box-shadow:0 4px 12px rgba(0,0,0,0.25);">
+                <h3 style="margin-top:0; color:#104E2E;">${esObrero ? "👷 Detalle Recibo de Obrero" : "🧾 Detalle Recibo de Cliente"}</h3>
+                <div style="background:#f8fafc; padding:12px; border-radius:6px; border:1px solid #e2e8f0; font-size:13.5px; line-height:1.7; margin-bottom:16px;">
+                    <div><b>Referencia:</b> ${rec.numero || "S/N"}</div>
+                    <div><b>Fecha:</b> ${this._formatearFechaArg(rec.fecha || rec.fechaISO)}</div>
+                    <div><b>${esObrero ? "Obrero" : "Cliente"}:</b> ${persona}</div>
+                    ${rec.clienteNumDoc ? `<div><b>Documento:</b> ${rec.clienteNumDoc}</div>` : ""}
+                    <div><b>Medio de Pago:</b> ${rec.medioPago || "-"}</div>
+                    <div><b>Monto:</b> <span style="font-weight:bold; color:${esObrero ? "#b91c1c" : "#15803d"};">${fmt(rec.monto)}</span></div>
+                    <div><b>Aclaración / Detalle:</b> ${rec.aclaracion || "-"}</div>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <button id="btnCerrarDetalleRecibo" style="padding:8px 14px; background:#e2e8f0; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">Cerrar</button>
+                    <button id="btnReimprimirModalRecibo" style="padding:8px 14px; background:#1d4ed8; color:white; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">📄 Reimprimir PDF</button>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+        document.getElementById("btnCerrarDetalleRecibo").onclick = () => modal.remove();
+        document.getElementById("btnReimprimirModalRecibo").onclick = async () => {
+            await exportarReciboPDF({
+                numero: rec.numero,
+                fecha: rec.fecha,
+                clienteNombre: persona,
+                clienteDireccion: rec.clienteDireccion || "",
+                clienteTelefono: rec.clienteTelefono || "",
+                clienteTipoDoc: rec.clienteTipoDoc || "DNI/CUIL",
+                clienteNumDoc: rec.clienteNumDoc || "",
+                montoRecibido: this._parseMonto(rec.monto),
+                medioPago: rec.medioPago || "",
+                aclaracion: rec.aclaracion || "",
+                logo: "./logo_083121.png"
+            });
         };
     }
 
@@ -320,7 +380,7 @@ class Historial {
 
         this.workspace.innerHTML = `
             <div style="padding: 20px; font-family: sans-serif; background: #f8fafc; min-height: 100vh;">
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 20px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 16px;">
                     <h2 style="color: #104E2E; margin: 0; font-size: 22px; font-weight: bold;">📜 Historial General</h2>
                     <div style="display: flex; align-items: center; gap: 10px;">
                         <label style="font-size: 14px; font-weight: bold; color: #475569;">Filtrar Mes:</label>
@@ -329,95 +389,109 @@ class Historial {
                     </div>
                 </div>
 
-                <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px;">
-                    <h3 style="color: #334155; margin-top: 0; margin-bottom: 15px; font-size: 16px;">📊 Resumen de Montos Mensuales</h3>
-                    <div style="display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 40px;">
-                        <div style="position: relative; width: 160px; height: 160px;">
-                            <canvas id="canvasHistorialMes" width="160" height="160"></canvas>
+                <div style="display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px;">
+                    <button id="tabHistorialPresupuestos" style="padding: 9px 18px; border: none; border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer; background: ${this.pestanaPrincipal === "presupuestos" ? "#104E2E" : "#e2e8f0"}; color: ${this.pestanaPrincipal === "presupuestos" ? "white" : "#334155"};">
+                        📋 Presupuestos
+                    </button>
+                    <button id="tabHistorialRecibos" style="padding: 9px 18px; border: none; border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer; background: ${this.pestanaPrincipal === "recibos" ? "#104E2E" : "#e2e8f0"}; color: ${this.pestanaPrincipal === "recibos" ? "white" : "#334155"};">
+                        🧾 Recibos
+                    </button>
+                </div>
+
+                <div id="vistaPresupuestosHistorial" style="display: ${this.pestanaPrincipal === "presupuestos" ? "block" : "none"};">
+                    <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px;">
+                        <h3 style="color: #334155; margin-top: 0; margin-bottom: 15px; font-size: 16px;">📊 Resumen de Montos Mensuales</h3>
+                        <div style="display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 40px;">
+                            <div style="position: relative; width: 160px; height: 160px;">
+                                <canvas id="canvasHistorialMes" width="160" height="160"></canvas>
+                            </div>
+                            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; min-width: 280px; flex: 1;">
+                                <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 12px; border-radius: 6px; text-align: center;">
+                                    <span style="font-size: 12px; color: #991b1b; font-weight: bold; display: block;">BORRADORES</span>
+                                    <span id="txtTotalB" style="font-size: 15px; font-weight: bold; color: #ef4444;">$ 0,00</span>
+                                </div>
+                                <div style="background: #fffbeb; border-left: 4px solid #ffc107; padding: 12px; border-radius: 6px; text-align: center;">
+                                    <span style="font-size: 12px; color: #92400e; font-weight: bold; display: block;">ENVIADOS</span>
+                                    <span id="txtTotalE" style="font-size: 15px; font-weight: bold; color: #b45309;">$ 0,00</span>
+                                </div>
+                                <div style="background: #f0fdf4; border-left: 4px solid #4ade80; padding: 12px; border-radius: 6px; text-align: center;">
+                                    <span style="font-size: 12px; color: #166534; font-weight: bold; display: block;">TERMINADOS</span>
+                                    <span id="txtTotalT" style="font-size: 15px; font-weight: bold; color: #16a34a;">$ 0,00</span>
+                                </div>
+                            </div>
                         </div>
-                        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; min-width: 280px; flex: 1;">
-                            <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 12px; border-radius: 6px; text-align: center;">
-                                <span style="font-size: 12px; color: #991b1b; font-weight: bold; display: block;">BORRADORES</span>
-                                <span id="txtTotalB" style="font-size: 15px; font-weight: bold; color: #ef4444;">$ 0,00</span>
-                            </div>
-                            <div style="background: #fffbeb; border-left: 4px solid #ffc107; padding: 12px; border-radius: 6px; text-align: center;">
-                                <span style="font-size: 12px; color: #92400e; font-weight: bold; display: block;">ENVIADOS</span>
-                                <span id="txtTotalE" style="font-size: 15px; font-weight: bold; color: #b45309;">$ 0,00</span>
-                            </div>
-                            <div style="background: #f0fdf4; border-left: 4px solid #4ade80; padding: 12px; border-radius: 6px; text-align: center;">
-                                <span style="font-size: 12px; color: #166534; font-weight: bold; display: block;">TERMINADOS</span>
-                                <span id="txtTotalT" style="font-size: 15px; font-weight: bold; color: #16a34a;">$ 0,00</span>
-                            </div>
+                    </div>
+
+                    <div style="background: white; padding: 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px;">
+                        <input type="text" id="buscadorHistorial" placeholder="🔍 Buscar por nombre de cliente..." 
+                            style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; box-sizing: border-box;">
+                    </div>
+
+                    <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 80px;">
+                        <h3 style="color: #334155; margin-top: 0; margin-bottom: 12px; font-size: 16px;">📋 Listado de Registros</h3>
+                        <div style="overflow-x: auto;">
+                            <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+                                <thead>
+                                    <tr style="background: #f1f5f9; color: #475569; font-weight: bold; border-bottom: 2px solid #e2e8f0;">
+                                        <td style="padding: 10px;">Fecha</td>
+                                        <td style="padding: 10px;">Cliente</td>
+                                        <td style="padding: 10px;">Total</td>
+                                        <td style="padding: 10px;">Estado</td>
+                                        <td style="padding: 10px; text-align: center;">Acciones</td>
+                                    </tr>
+                                </thead>
+                                <tbody id="tbodyHistorialFiltrado"></tbody>
+                            </table>
                         </div>
                     </div>
                 </div>
 
-                <div style="background: white; padding: 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px;">
-                    <input type="text" id="buscadorHistorial" placeholder="🔍 Buscar por nombre de cliente..." 
-                        style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; box-sizing: border-box;">
-                </div>
+                <div id="vistaRecibosHistorial" style="display: ${this.pestanaPrincipal === "recibos" ? "block" : "none"}; margin-bottom: 80px;">
+                    <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); border-top: 4px solid #104E2E;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+                            <div>
+                                <h3 style="color: #104E2E; margin: 0 0 4px 0; font-size: 18px;">🧾 Control de Recibos</h3>
+                                <p style="color: #64748b; font-size: 13px; margin: 0;">Consultá, abrí o reimprimí los recibos emitidos a clientes y obreros.</p>
+                            </div>
+                            <div style="display: flex; gap: 10px;">
+                                <button id="subTabRecibosClientes" style="padding: 8px 16px; border: 1px solid #16a34a; border-radius: 6px; font-size: 13px; font-weight: bold; cursor: pointer; background: ${this.subPestanaRecibos === "clientes" ? "#16a34a" : "#f0fdf4"}; color: ${this.subPestanaRecibos === "clientes" ? "white" : "#166534"};">
+                                    👤 Clientes
+                                </button>
+                                <button id="subTabRecibosObreros" style="padding: 8px 16px; border: 1px solid #dc2626; border-radius: 6px; font-size: 13px; font-weight: bold; cursor: pointer; background: ${this.subPestanaRecibos === "obreros" ? "#dc2626" : "#fef2f2"}; color: ${this.subPestanaRecibos === "obreros" ? "white" : "#991b1b"};">
+                                    👷 Obreros
+                                </button>
+                            </div>
+                        </div>
 
-                <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 25px;">
-                    <h3 style="color: #334155; margin-top: 0; margin-bottom: 12px; font-size: 16px;">📋 Listado de Registros</h3>
-                    <div style="overflow-x: auto;">
-                        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
-                            <thead>
-                                <tr style="background: #f1f5f9; color: #475569; font-weight: bold; border-bottom: 2px solid #e2e8f0;">
-                                    <td style="padding: 10px;">Fecha</td>
-                                    <td style="padding: 10px;">Cliente</td>
-                                    <td style="padding: 10px;">Total</td>
-                                    <td style="padding: 10px;">Estado</td>
-                                    <td style="padding: 10px; text-align: center;">Acciones</td>
-                                </tr>
-                            </thead>
-                            <tbody id="tbodyHistorialFiltrado"></tbody>
-                        </table>
-                    </div>
-                </div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px;">
+                            <div style="background: #f0fdf4; border-left: 4px solid #16a34a; padding: 12px 14px; border-radius: 6px;">
+                                <span style="font-size: 11px; font-weight: bold; color: #166534; display: block;">TOTAL RECIBIDO (CLIENTES - MES)</span>
+                                <strong id="resumenRecibosClientes" style="font-size: 17px; color: #15803d;">$ 0,00</strong>
+                            </div>
+                            <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 12px 14px; border-radius: 6px;">
+                                <span style="font-size: 11px; font-weight: bold; color: #991b1b; display: block;">TOTAL PAGADO (OBREROS - MES)</span>
+                                <strong id="resumenRecibosObreros" style="font-size: 17px; color: #b91c1c;">$ 0,00</strong>
+                            </div>
+                        </div>
 
-                <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); border-top: 4px solid #1d4ed8; margin-bottom: 80px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px;">
-                        <div>
-                            <h3 style="color: #1e3a8a; margin: 0 0 4px 0; font-size: 17px;">🗂️ Banco de Recibos (Cobros y Pagos a Obreros)</h3>
-                            <p style="color: #64748b; font-size: 12.5px; margin: 0;">Registro histórico para llevar tus cuentas y consultar comprobantes a futuro.</p>
-                        </div>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <button class="btn-filtro-recibo" data-tipo="todos" style="padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; background: #1e293b; color: white;">Todos</button>
-                            <button class="btn-filtro-recibo" data-tipo="cobro_cliente" style="padding: 6px 12px; border: 1px solid #bbf7d0; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; background: #f0fdf4; color: #166534;">💰 Cobros (+)</button>
-                            <button class="btn-filtro-recibo" data-tipo="pago_obrero" style="padding: 6px 12px; border: 1px solid #fecaca; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; background: #fef2f2; color: #991b1b;">👷 Obreros (-)</button>
-                        </div>
-                    </div>
+                        <input type="text" id="buscadorRecibos" placeholder="🔍 Buscar recibo por nombre, referencia o detalle..." 
+                            style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; margin-bottom: 15px; box-sizing: border-box;">
 
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 15px;">
-                        <div style="background: #f0fdf4; border-left: 4px solid #16a34a; padding: 10px 14px; border-radius: 6px;">
-                            <span style="font-size: 11px; font-weight: bold; color: #166534; display: block;">RECIBOS COBRADOS (MES)</span>
-                            <strong id="bancoTotalCobros" style="font-size: 16px; color: #15803d;">$ 0,00</strong>
+                        <div style="overflow-x: auto;">
+                            <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13.5px;">
+                                <thead>
+                                    <tr style="background: #f1f5f9; color: #475569; font-weight: bold; border-bottom: 2px solid #e2e8f0;">
+                                        <td style="padding: 10px;">Fecha</td>
+                                        <td style="padding: 10px;">Referencia</td>
+                                        <td id="colEncabezadoPersona" style="padding: 10px;">Cliente</td>
+                                        <td style="padding: 10px;">Medio</td>
+                                        <td style="padding: 10px;">Monto</td>
+                                        <td style="padding: 10px; text-align: center;">Acciones</td>
+                                    </tr>
+                                </thead>
+                                <tbody id="tbodyRecibosPestana"></tbody>
+                            </table>
                         </div>
-                        <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 10px 14px; border-radius: 6px;">
-                            <span style="font-size: 11px; font-weight: bold; color: #991b1b; display: block;">PAGOS A OBREROS (MES)</span>
-                            <strong id="bancoTotalObreros" style="font-size: 16px; color: #b91c1c;">$ 0,00</strong>
-                        </div>
-                        <div style="background: #eff6ff; border-left: 4px solid #1d4ed8; padding: 10px 14px; border-radius: 6px;">
-                            <span style="font-size: 11px; font-weight: bold; color: #1e40af; display: block;">BALANCE DE RECIBOS (MES)</span>
-                            <strong id="bancoBalanceMes" style="font-size: 16px; color: #1d4ed8;">$ 0,00</strong>
-                        </div>
-                    </div>
-
-                    <div style="overflow-x: auto;">
-                        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13.5px;">
-                            <thead>
-                                <tr style="background: #f1f5f9; color: #475569; font-weight: bold; border-bottom: 2px solid #e2e8f0;">
-                                    <td style="padding: 10px;">Fecha</td>
-                                    <td style="padding: 10px;">Tipo</td>
-                                    <td style="padding: 10px;">Referencia</td>
-                                    <td style="padding: 10px;">Cliente / Obrero</td>
-                                    <td style="padding: 10px;">Medio</td>
-                                    <td style="padding: 10px;">Monto</td>
-                                    <td style="padding: 10px; text-align: center;">Acciones</td>
-                                </tr>
-                            </thead>
-                            <tbody id="tbodyBancoRecibos"></tbody>
-                        </table>
                     </div>
                 </div>
             </div>
@@ -431,6 +505,36 @@ class Historial {
             };
         }
 
+        const tabPres = document.getElementById("tabHistorialPresupuestos");
+        const tabRec = document.getElementById("tabHistorialRecibos");
+        if (tabPres) {
+            tabPres.onclick = () => {
+                this.pestanaPrincipal = "presupuestos";
+                this.render();
+            };
+        }
+        if (tabRec) {
+            tabRec.onclick = () => {
+                this.pestanaPrincipal = "recibos";
+                this.render();
+            };
+        }
+
+        const subCli = document.getElementById("subTabRecibosClientes");
+        const subObr = document.getElementById("subTabRecibosObreros");
+        if (subCli) {
+            subCli.onclick = () => {
+                this.subPestanaRecibos = "clientes";
+                this.render();
+            };
+        }
+        if (subObr) {
+            subObr.onclick = () => {
+                this.subPestanaRecibos = "obreros";
+                this.render();
+            };
+        }
+
         const buscador = document.getElementById("buscadorHistorial");
         if (buscador) {
             buscador.oninput = () => {
@@ -438,12 +542,12 @@ class Historial {
             };
         }
 
-        document.querySelectorAll(".btn-filtro-recibo").forEach(btn => {
-            btn.onclick = () => {
-                this.filtroTipoRecibo = btn.getAttribute("data-tipo") || "todos";
-                this.renderBancoRecibos();
+        const buscadorRec = document.getElementById("buscadorRecibos");
+        if (buscadorRec) {
+            buscadorRec.oninput = () => {
+                this.renderSeccionRecibos();
             };
-        });
+        }
 
         this.procesarYRenderizar();
     }
@@ -477,99 +581,96 @@ class Historial {
         return String(fechaStr).startsWith(this.mesSeleccionado);
     }
 
-    renderBancoRecibos() {
-        const tbody = document.getElementById("tbodyBancoRecibos");
+    renderSeccionRecibos() {
+        const tbody = document.getElementById("tbodyRecibosPestana");
         if (!tbody) return;
 
-        const buscadorEl = document.getElementById("buscadorHistorial");
-        const busqueda = buscadorEl ? buscadorEl.value.toLowerCase().trim() : "";
         const fmt = (v) => v.toLocaleString("es-AR", { style: "currency", currency: "ARS", minimumFractionDigits: 2 });
 
-        const cobros = this._leerListaStorage(CLAVE_RECIBOS_CLIENTES).map(r => ({ ...r, tipo: "cobro_cliente" }));
-        const pagosObreros = this._leerListaStorage(CLAVE_PAGOS_OBREROS).map(p => ({ ...p, tipo: "pago_obrero" }));
-
-        const todosDelMes = [...cobros, ...pagosObreros].filter(item =>
-            this._perteneceAlMesSeleccionado(item.fecha || item.fechaISO)
+        const cobrosMes = this._leerListaStorage(CLAVE_RECIBOS_CLIENTES).filter(r =>
+            this._perteneceAlMesSeleccionado(r.fecha || r.fechaISO)
+        );
+        const obrerosMes = this._leerListaStorage(CLAVE_PAGOS_OBREROS).filter(o =>
+            this._perteneceAlMesSeleccionado(o.fecha || o.fechaISO)
         );
 
-        const totalCobrosMes = todosDelMes
-            .filter(i => i.tipo === "cobro_cliente")
-            .reduce((s, i) => s + this._parseMonto(i.monto), 0);
+        const totalClientesMes = cobrosMes.reduce((s, r) => s + this._parseMonto(r.monto), 0);
+        const totalObrerosMes = obrerosMes.reduce((s, o) => s + this._parseMonto(o.monto), 0);
 
-        const totalObrerosMes = todosDelMes
-            .filter(i => i.tipo === "pago_obrero")
-            .reduce((s, i) => s + this._parseMonto(i.monto), 0);
+        const elResCli = document.getElementById("resumenRecibosClientes");
+        const elResObr = document.getElementById("resumenRecibosObreros");
+        const elColEnc = document.getElementById("colEncabezadoPersona");
 
-        const balanceMes = totalCobrosMes - totalObrerosMes;
+        if (elResCli) elResCli.innerText = fmt(totalClientesMes);
+        if (elResObr) elResObr.innerText = fmt(totalObrerosMes);
 
-        const elCobros = document.getElementById("bancoTotalCobros");
-        const elObreros = document.getElementById("bancoTotalObreros");
-        const elBalance = document.getElementById("bancoBalanceMes");
+        const esObrero = this.subPestanaRecibos === "obreros";
+        if (elColEnc) elColEnc.innerText = esObrero ? "Obrero" : "Cliente";
 
-        if (elCobros) elCobros.innerText = fmt(totalCobrosMes);
-        if (elObreros) elObreros.innerText = fmt(totalObrerosMes);
-        if (elBalance) elBalance.innerText = fmt(balanceMes);
+        const buscadorRec = document.getElementById("buscadorRecibos");
+        const busqueda = buscadorRec ? buscadorRec.value.toLowerCase().trim() : "";
 
-        const filtrados = todosDelMes
-            .filter(i => this.filtroTipoRecibo === "todos" || i.tipo === this.filtroTipoRecibo)
-            .filter(i => {
+        const listaActiva = (esObrero ? obrerosMes : cobrosMes)
+            .filter(item => {
                 if (!busqueda) return true;
-                const nombre = String(i.clienteNombre || i.obreroNombre || "").toLowerCase();
-                const ref = String(i.numero || "").toLowerCase();
-                const acl = String(i.aclaracion || "").toLowerCase();
-                return nombre.includes(busqueda) || ref.includes(busqueda) || acl.includes(busqueda);
+                const persona = String(item.obreroNombre || item.clienteNombre || "").toLowerCase();
+                const ref = String(item.numero || "").toLowerCase();
+                const acl = String(item.aclaracion || "").toLowerCase();
+                return persona.includes(busqueda) || ref.includes(busqueda) || acl.includes(busqueda);
             })
             .sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
 
         tbody.innerHTML = "";
-        if (filtrados.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" style="padding: 15px; text-align: center; color: #94a3b8;">No hay recibos registrados para este mes/filtro.</td></tr>`;
+        if (listaActiva.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="padding: 15px; text-align: center; color: #94a3b8;">No hay recibos de ${esObrero ? "obreros" : "clientes"} para este mes.</td></tr>`;
             return;
         }
 
-        filtrados.forEach(item => {
-            const esCobro = item.tipo === "cobro_cliente";
-            const nombrePersona = esCobro ? (item.clienteNombre || "Cliente") : (item.obreroNombre || item.clienteNombre || "Obrero");
-            const montoNum = this._parseMonto(item.monto);
+        listaActiva.forEach(rec => {
+            const persona = esObrero ? (rec.obreroNombre || rec.clienteNombre || "Obrero") : (rec.clienteNombre || "Cliente");
+            const montoNum = this._parseMonto(rec.monto);
 
             const fila = document.createElement("tr");
             fila.style.borderBottom = "1px solid #e2e8f0";
             fila.innerHTML = `
-                <td style="padding: 10px; color: #475569;">${this._formatearFechaArg(item.fecha || item.fechaISO)}</td>
-                <td style="padding: 10px;">
-                    <span style="background: ${esCobro ? "#dcfce7" : "#fee2e2"}; color: ${esCobro ? "#166534" : "#991b1b"}; padding: 3px 8px; border-radius: 4px; font-size: 11.5px; font-weight: bold;">
-                        ${esCobro ? "💰 Cobro" : "👷 Obrero"}
-                    </span>
-                </td>
-                <td style="padding: 10px; font-family: monospace; font-weight: bold; color: #334155;">${item.numero || "S/N"}</td>
+                <td style="padding: 10px; color: #475569;">${this._formatearFechaArg(rec.fecha || rec.fechaISO)}</td>
+                <td style="padding: 10px; font-family: monospace; font-weight: bold; color: #334155;">${rec.numero || "S/N"}</td>
                 <td style="padding: 10px; font-weight: bold; color: #0f172a;">
-                    ${nombrePersona}
-                    ${item.aclaracion ? `<div style="font-size: 11.5px; font-weight: normal; color: #64748b;">${item.aclaracion}</div>` : ""}
+                    ${persona}
+                    ${rec.aclaracion ? `<div style="font-size: 11.5px; font-weight: normal; color: #64748b;">${rec.aclaracion}</div>` : ""}
                 </td>
-                <td style="padding: 10px; color: #475569;">${item.medioPago || "-"}</td>
-                <td style="padding: 10px; font-weight: bold; color: ${esCobro ? "#15803d" : "#b91c1c"};">
-                    ${esCobro ? "+" : "-"} ${fmt(montoNum)}
-                </td>
+                <td style="padding: 10px; color: #475569;">${rec.medioPago || "-"}</td>
+                <td style="padding: 10px; font-weight: bold; color: ${esObrero ? "#b91c1c" : "#15803d"};">${fmt(montoNum)}</td>
                 <td style="padding: 10px; text-align: center; white-space: nowrap;">
-                    <button class="btn-reimprimir-recibo" data-id="${item.id}" data-tipo="${item.tipo}" style="background: #1d4ed8; color: white; border: none; padding: 5px 8px; border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: bold; margin-right: 4px;">📄 PDF</button>
-                    <button class="btn-borrar-recibo" data-id="${item.id}" data-tipo="${item.tipo}" style="background: #ef4444; color: white; border: none; padding: 5px 8px; border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: bold;">🗑️</button>
+                    <button class="btn-ver-recibo-item" data-id="${rec.id}" style="background: #104E2E; color: white; border: none; padding: 5px 8px; border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: bold; margin-right: 4px;">👁️ Ver</button>
+                    <button class="btn-reimprimir-recibo-item" data-id="${rec.id}" style="background: #1d4ed8; color: white; border: none; padding: 5px 8px; border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: bold; margin-right: 4px;">📄 Reimprimir</button>
+                    <button class="btn-borrar-recibo-item" data-id="${rec.id}" style="background: #ef4444; color: white; border: none; padding: 5px 8px; border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: bold;">🗑️</button>
                 </td>
             `;
             tbody.appendChild(fila);
         });
 
-        document.querySelectorAll(".btn-reimprimir-recibo").forEach(btn => {
+        const claveActual = esObrero ? CLAVE_PAGOS_OBREROS : CLAVE_RECIBOS_CLIENTES;
+
+        document.querySelectorAll(".btn-ver-recibo-item").forEach(btn => {
+            btn.onclick = (e) => {
+                const id = e.currentTarget.getAttribute("data-id");
+                const rec = this._leerListaStorage(claveActual).find(r => String(r.id) === String(id));
+                if (rec) this.verDetalleRecibo(rec, esObrero);
+            };
+        });
+
+        document.querySelectorAll(".btn-reimprimir-recibo-item").forEach(btn => {
             btn.onclick = async (e) => {
                 const id = e.currentTarget.getAttribute("data-id");
-                const tipo = e.currentTarget.getAttribute("data-tipo");
-                const clave = tipo === "cobro_cliente" ? CLAVE_RECIBOS_CLIENTES : CLAVE_PAGOS_OBREROS;
-                const rec = this._leerListaStorage(clave).find(r => String(r.id) === String(id));
+                const rec = this._leerListaStorage(claveActual).find(r => String(r.id) === String(id));
                 if (!rec) return;
 
+                const persona = esObrero ? (rec.obreroNombre || rec.clienteNombre || "") : (rec.clienteNombre || "");
                 await exportarReciboPDF({
                     numero: rec.numero,
                     fecha: rec.fecha,
-                    clienteNombre: rec.clienteNombre || rec.obreroNombre || "",
+                    clienteNombre: persona,
                     clienteDireccion: rec.clienteDireccion || "",
                     clienteTelefono: rec.clienteTelefono || "",
                     clienteTipoDoc: rec.clienteTipoDoc || "DNI/CUIL",
@@ -582,20 +683,20 @@ class Historial {
             };
         });
 
-        document.querySelectorAll(".btn-borrar-recibo").forEach(btn => {
+        document.querySelectorAll(".btn-borrar-recibo-item").forEach(btn => {
             btn.onclick = (e) => {
                 const id = e.currentTarget.getAttribute("data-id");
-                const tipo = e.currentTarget.getAttribute("data-tipo");
-                if (!confirm("¿Eliminar este recibo del banco de datos?")) return;
-                const clave = tipo === "cobro_cliente" ? CLAVE_RECIBOS_CLIENTES : CLAVE_PAGOS_OBREROS;
-                const nueva = this._leerListaStorage(clave).filter(r => String(r.id) !== String(id));
-                this._guardarListaStorage(clave, nueva);
-                this.renderBancoRecibos();
+                if (!confirm("¿Eliminar este recibo del historial?")) return;
+                const nueva = this._leerListaStorage(claveActual).filter(r => String(r.id) !== String(id));
+                this._guardarListaStorage(claveActual, nueva);
+                this.renderSeccionRecibos();
             };
         });
     }
 
     procesarYRenderizar() {
+        this.renderSeccionRecibos();
+
         const buscadorEl = document.getElementById("buscadorHistorial");
         const busqueda = buscadorEl ? buscadorEl.value.toLowerCase().trim() : "";
         
@@ -645,7 +746,6 @@ class Historial {
 
         if (filtrados.length === 0) {
             tbody.innerHTML = `<tr><td colspan="5" style="padding: 15px; text-align: center; color: #94a3b8;">No hay registros para este mes.</td></tr>`;
-            this.renderBancoRecibos();
             return;
         }
 
@@ -680,7 +780,6 @@ class Historial {
         });
 
         this.asignarEventosBotones();
-        this.renderBancoRecibos();
     }
 
     asignarEventosBotones() {
